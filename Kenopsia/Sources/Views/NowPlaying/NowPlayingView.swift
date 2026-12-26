@@ -11,9 +11,6 @@ struct NowPlayingView: View {
     @State private var showingLyrics = false
     @State private var showingEQ = false
     @State private var showingTagEditor = false
-    @State private var vuLevels: [CGFloat] = Array(repeating: 0, count: 14)
-    @State private var peakLevels: [CGFloat] = Array(repeating: 0, count: 14)
-    @State private var peakDecayCounters: [Int] = Array(repeating: 0, count: 14)
 
     var body: some View {
         ZStack {
@@ -39,7 +36,7 @@ struct NowPlayingView: View {
                         .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false } }
                         .transition(.opacity)
                     } else {
-                        LyricsView(lines: player.lyrics, position: player.state.positionSeconds)
+                        TimedLyricsView(lines: player.lyrics)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.opacity)
                             .padding(.horizontal, 24)
@@ -111,9 +108,6 @@ struct NowPlayingView: View {
                     TagEditorView(track: track)
                 }
             }
-        }
-        .onReceive(Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()) { _ in
-            updateVULevels()
         }
     }
 
@@ -191,14 +185,7 @@ struct NowPlayingView: View {
         VStack(spacing: 6) {
             ScrubBar()
                 .environmentObject(player)
-            HStack {
-                Text(formatTime(player.state.positionSeconds))
-                    .foregroundStyle(accent)
-                Spacer()
-                Text("-\(formatTime(max(player.state.durationSeconds - player.state.positionSeconds, 0)))")
-                    .foregroundStyle(.white.opacity(0.3))
-            }
-            .font(.system(size: 11, design: .monospaced))
+            PlaybackTimes(duration: player.state.durationSeconds)
         }
     }
 
@@ -245,12 +232,8 @@ struct NowPlayingView: View {
 
     private var vuMeter: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(0..<vuLevels.count, id: \.self) { i in
-                    RetroVUBar(level: vuLevels[i], peak: peakLevels[i])
-                }
-            }
-            .frame(height: 40)
+            SpectrumView(meter: player.meter, isPlaying: player.state.status == .playing)
+                .frame(height: 40)
             // Frequency labels
             HStack(alignment: .top, spacing: 0) {
                 Text("32").frame(maxWidth: .infinity, alignment: .leading)
@@ -388,55 +371,35 @@ struct NowPlayingView: View {
         if case .appleMusicID = player.queue.currentTrack?.uri { return true }
         return false
     }
+}
 
-    private func updateVULevels() {
-        #if DEBUG
-        if DemoDataProvider.isActive {
-            // Frozen synthetic spectrum for App Store screenshots.
-            let demoLevels: [CGFloat] = [0.52, 0.68, 0.78, 0.84, 0.73, 0.62, 0.68, 0.56, 0.47, 0.42, 0.37, 0.32, 0.27, 0.22]
-            for i in 0..<vuLevels.count {
-                vuLevels[i]    = demoLevels[i]
-                peakLevels[i]  = min(1.0, demoLevels[i] + 0.06)
-            }
-            return
+// MARK: - TimedLyricsView
+private struct TimedLyricsView: View {
+    @EnvironmentObject var clock: PlaybackClock
+    let lines: [LyricsLine]
+
+    var body: some View { LyricsView(lines: lines, position: clock.seconds) }
+}
+
+// MARK: - PlaybackTimes
+/// Time played and time left.
+private struct PlaybackTimes: View {
+    @EnvironmentObject var clock: PlaybackClock
+    @Environment(\.kAccent) var accent
+    let duration: Double
+
+    var body: some View {
+        HStack {
+            Text(format(clock.seconds))
+                .foregroundStyle(accent)
+            Spacer()
+            Text("-\(format(max(duration - clock.seconds, 0)))")
+                .foregroundStyle(.white.opacity(0.3))
         }
-        #endif
-        let rawLevels = player.meterLevels
-        let isPlaying = player.state.status == .playing
-
-        for i in 0..<vuLevels.count {
-            let raw = i < rawLevels.count ? Double(rawLevels[i]) : 0
-            // Low-frequency bands contain only 1-5 FFT bins, so their mean IS a raw
-            // bin magnitude that can easily reach -6 dBFS for any strong bass note.
-            // Use a full 90 dB window [−90 dBFS, 0 dBFS] → [0, 1] so the ceiling
-            // is true full-scale digital and nothing maxes out during normal playback.
-            let dbfs = raw > 0 ? 20.0 * log10(raw) : -100.0
-            let normalized = CGFloat(max(0, min(1, (dbfs + 90.0) / 90.0)))
-
-            if isPlaying {
-                // Fast attack, slow decay
-                if normalized > vuLevels[i] {
-                    vuLevels[i] = normalized * 0.65 + vuLevels[i] * 0.35
-                } else {
-                    vuLevels[i] = vuLevels[i] * 0.72
-                }
-            } else {
-                vuLevels[i] = max(0, vuLevels[i] * 0.78)
-            }
-
-            // Peak hold
-            if vuLevels[i] > peakLevels[i] {
-                peakLevels[i] = vuLevels[i]
-                peakDecayCounters[i] = 10
-            } else if peakDecayCounters[i] > 0 {
-                peakDecayCounters[i] -= 1
-            } else {
-                peakLevels[i] = max(0, peakLevels[i] - 0.025)
-            }
-        }
+        .font(.system(size: 11, design: .monospaced))
     }
 
-    private func formatTime(_ seconds: Double) -> String {
+    private func format(_ seconds: Double) -> String {
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
     }
@@ -511,12 +474,13 @@ struct FormatBadge: View {
 /// so the position timer doesn't fight the gesture.
 struct ScrubBar: View {
     @EnvironmentObject var player: PlayerViewModel
+    @EnvironmentObject var clock: PlaybackClock
     @Environment(\.kAccent) var accent
     @State private var isDragging = false
     @State private var dragRatio: Double = 0
 
     private var displayRatio: Double {
-        isDragging ? dragRatio : player.state.progress
+        isDragging ? dragRatio : clock.progress(of: player.state.durationSeconds)
     }
 
     var body: some View {
@@ -549,11 +513,11 @@ struct ScrubBar: View {
         .frame(height: 10)
         .accessibilityElement()
         .accessibilityLabel("Position")
-        .accessibilityValue(Text(Duration.seconds(player.state.positionSeconds)
+        .accessibilityValue(Text(Duration.seconds(clock.seconds)
             .formatted(.units(allowed: [.minutes, .seconds], width: .wide))))
         .accessibilityAdjustableAction { direction in
             let step = direction == .increment ? 15.0 : -15.0
-            player.seek(to: max(0, player.state.positionSeconds + step))
+            player.seek(to: max(0, clock.seconds + step))
         }
     }
 }
@@ -594,41 +558,6 @@ struct AlbumArtView: View {
     private func loadArtwork() {
         guard let key = cacheKey else { artworkImage = nil; return }
         artworkImage = ArtworkCache.shared.fullImage(forKey: key)
-    }
-}
-
-// MARK: - RetroVUBar
-/// Segmented LED-style column for the retro spectrum analyzer.
-struct RetroVUBar: View {
-    let level: CGFloat   // 0...1 smoothed RMS
-    let peak: CGFloat    // 0...1 peak hold
-
-    private let segments = 10
-
-    private var litCount: Int { Int(level * CGFloat(segments)) }
-    private var peakIdx: Int  { min(Int(peak * CGFloat(segments)), segments - 1) }
-
-    var body: some View {
-        VStack(spacing: 1) {
-            ForEach((0..<segments).reversed(), id: \.self) { i in
-                let isLit     = i < litCount
-                let isPeakDot = i == peakIdx && peakIdx > litCount
-                Rectangle()
-                    .fill(
-                        isLit      ? segmentColor(i) :
-                        isPeakDot  ? segmentColor(i).opacity(0.75) :
-                                     Color.white.opacity(0.05)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private func segmentColor(_ index: Int) -> Color {
-        let n = CGFloat(index) / CGFloat(segments - 1)
-        if n < 0.60 { return Color(red: 0.10, green: 0.95, blue: 0.30) }  // phosphor green
-        if n < 0.85 { return Color(red: 1.00, green: 0.75, blue: 0.00) }  // amber
-        return            Color(red: 1.00, green: 0.20, blue: 0.10)        // red
     }
 }
 

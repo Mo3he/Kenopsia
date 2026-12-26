@@ -84,16 +84,7 @@ struct MiniPlayerView: View {
                     .fill(Color(white: 0.11))
             }
             .overlay(alignment: .bottom) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(height: 2)
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(accent)
-                            .frame(width: max(0, geo.size.width * CGFloat(player.state.progress)), height: 2)
-                    }
-                }
+                MiniProgressBar(duration: player.state.durationSeconds)
                 .frame(height: 2)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 7)
@@ -103,6 +94,26 @@ struct MiniPlayerView: View {
             .onTapGesture { player.showingNowPlaying = true }
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .animation(.spring, value: player.state.status)
+        }
+    }
+}
+
+// MARK: - MiniProgressBar
+private struct MiniProgressBar: View {
+    @EnvironmentObject var clock: PlaybackClock
+    @Environment(\.kAccent) var accent
+    let duration: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.white.opacity(0.08))
+                    .frame(height: 2)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(accent)
+                    .frame(width: max(0, geo.size.width * CGFloat(clock.progress(of: duration))), height: 2)
+            }
         }
     }
 }

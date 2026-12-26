@@ -65,6 +65,7 @@ struct ContentView: View {
         .sheet(isPresented: $player.showingNowPlaying) {
             NowPlayingView()
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .environment(\.colorScheme, .dark)
                 .environment(\.kAccent, accentColor)
         }
@@ -99,6 +100,7 @@ struct ContentView: View {
         .overlay(alignment: .bottom) {
             MiniPlayerView()
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .environment(\.colorScheme, .dark)
                 .padding(.bottom, 57)   // above tab bar with 8pt gap
         }
@@ -126,6 +128,7 @@ struct ContentView: View {
         .overlay(alignment: .bottom) {
             MiniPlayerView()
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .environment(\.colorScheme, .dark)
                 .environment(\.kAccent, accentColor)
                 .padding(.bottom, 20)

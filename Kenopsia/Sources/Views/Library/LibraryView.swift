@@ -18,10 +18,6 @@ struct LibraryView: View {
 
     private func count(_ number: Int, _ word: String) -> String { "\(number) \(word)\(number == 1 ? "" : "S")" }
 
-    private var totalHours: Double {
-        library.tracks.reduce(0) { $0 + $1.durationSeconds } / 3600
-    }
-
     private var populatedSources: [MusicSource] {
         sources.sources.filter { library.populatedSourceIDs.contains($0.id) }
     }
@@ -78,7 +74,7 @@ struct LibraryView: View {
 
     private var statsBar: some View {
         HStack(spacing: 6) {
-            Text("\(count(library.artists.count, "ARTIST")) · \(count(library.albums.count, "ALBUM")) · \(count(library.tracks.count, "TRACK")) · \(String(format: "%.1f HRS", totalHours))")
+            Text("\(count(library.artists.count, "ARTIST")) · \(count(library.albums.count, "ALBUM")) · \(count(library.sourceTracks.count, "TRACK")) · \(String(format: "%.1f HRS", library.totalHours))")
             Spacer()
             if section == .tracks {
                 Menu {
@@ -880,15 +876,7 @@ struct TrackListView: View {
                                         Button { player.enqueueLast(track) } label: {
                                             Label("Add to Queue", systemImage: "text.append")
                                         }
-                                        if !library.editablePlaylists.isEmpty {
-                                            Menu("Add to Playlist") {
-                                                ForEach(library.editablePlaylists) { playlist in
-                                                    Button(playlist.name) {
-                                                        library.addTrack(track.id, to: playlist.id)
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        AddToPlaylistMenu(trackIDs: [track.id])
                                         Divider()
                                         Button { editingTrack = track } label: {
                                             Label("Edit Tags", systemImage: "pencil")
@@ -976,21 +964,9 @@ struct TrackListView: View {
 
     private var selectionActionBar: some View {
         HStack(spacing: 10) {
-            let manualPlaylists = library.editablePlaylists
-            Menu {
-                if manualPlaylists.isEmpty {
-                    Text("No manual playlists yet")
-                } else {
-                    ForEach(manualPlaylists) { playlist in
-                        Button(playlist.name) { addSelection(to: playlist.id) }
-                    }
-                }
-            } label: {
-                Label("Add to Playlist", systemImage: "text.badge.plus")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-            }
-            .disabled(manualPlaylists.isEmpty)
+            AddToPlaylistMenu(trackIDs: selectedTracks.map(\.id), onAdd: endSelecting)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(maxWidth: .infinity)
 
             Button {
                 for track in selectedTracks { player.enqueueLast(track) }
@@ -1017,12 +993,6 @@ struct TrackListView: View {
     private func toggle(_ track: Track) {
         if selection.contains(track.id) { selection.remove(track.id) }
         else { selection.insert(track.id) }
-    }
-
-    private func addSelection(to playlistID: UUID) {
-        // addTrack already skips tracks the playlist holds, so re-adding is safe.
-        for track in selectedTracks { library.addTrack(track.id, to: playlistID) }
-        endSelecting()
     }
 
     private func endSelecting() {
@@ -1263,7 +1233,7 @@ struct AlbumDetailView: View {
                     .padding(.bottom, 4)
                 LazyVStack(spacing: 0) {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
-                        DetailTrackRow(track: track, index: idx + 1)
+                        DetailTrackRow(track: track, index: track.trackNumber ?? idx + 1)
                             .contentShape(Rectangle())
                             .onTapGesture { player.play(tracks: tracks, startAt: idx) }
                             .contextMenu {
@@ -1273,15 +1243,7 @@ struct AlbumDetailView: View {
                                 Button { player.enqueueLast(track) } label: {
                                     Label("Add to Queue", systemImage: "text.append")
                                 }
-                                if !library.editablePlaylists.isEmpty {
-                                    Menu("Add to Playlist") {
-                                        ForEach(library.editablePlaylists) { playlist in
-                                            Button(playlist.name) {
-                                                library.addTrack(track.id, to: playlist.id)
-                                            }
-                                        }
-                                    }
-                                }
+                                AddToPlaylistMenu(trackIDs: [track.id])
                                 Divider()
                                 Button { editingTrack = track } label: {
                                     Label("Edit Tags", systemImage: "pencil")
@@ -1307,6 +1269,8 @@ struct AlbumDetailView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    AddToPlaylistMenu(trackIDs: tracks.map(\.id))
+                    Divider()
                     Button {
                         showingAlbumEditor = true
                     } label: {

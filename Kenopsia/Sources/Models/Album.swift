@@ -2,7 +2,10 @@ import Foundation
 
 /// An album assembled from the library — derived from tracks, never stored independently.
 struct Album: Identifiable, Hashable {
-    let id: String   // "\(albumArtist)//\(album)" — stable across rescans
+    let id: String   // stable across rescans
+
+    /// Capitals don't matter: "Kings Of Leon" and "Kings of Leon" are the same artist.
+    static func id(artist: String, title: String) -> String { "\(artist)//\(title)".lowercased() }
 
     var title: String
     var artist: String      // album artist

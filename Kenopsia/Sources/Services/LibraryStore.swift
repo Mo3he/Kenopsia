@@ -8,10 +8,12 @@ import Observation
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
 
-    @Published private(set) var tracks: [UUID: Track] = [:]
-    @Published private(set) var albums: [String: Album] = [:]
-    @Published private(set) var artists: [String: Artist] = [:]
-    @Published private(set) var playlists: [UUID: Playlist] = [:]
+    @Published private(set) var tracks: [UUID: Track] = [:] { didSet { revision += 1 } }
+    @Published private(set) var albums: [String: Album] = [:] { didSet { revision += 1 } }
+    @Published private(set) var artists: [String: Artist] = [:] { didSet { revision += 1 } }
+    @Published private(set) var playlists: [UUID: Playlist] = [:] { didSet { revision += 1 } }
+    /// Goes up with every change, so lists made from the library can be kept until then.
+    private(set) var revision = 0
 
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
@@ -55,6 +57,8 @@ final class LibraryStore: ObservableObject {
                 byURI[moved[0].uri.stableKey] = ids[0]
             }
         }
+        // Every change to a published dictionary copies it, so change a copy once.
+        var tracks = self.tracks
         for var track in newTracks {
             if let existingID = byURI[track.uri.stableKey] {
                 // Preserve accumulated stats from the existing record.
@@ -79,7 +83,7 @@ final class LibraryStore: ObservableObject {
                         replayGainTrack: track.replayGainTrack, replayGainAlbum: track.replayGainAlbum,
                         playCount: existing.playCount, lastPlayedAt: existing.lastPlayedAt,
                         dateAdded: existing.dateAdded,
-                        isFavourited: existing.isFavourited, isExplicit: existing.isExplicit,
+                        isFavourited: existing.isFavourited, isExplicit: track.isExplicit || existing.isExplicit,
                         bpm: track.bpm, acoustID: track.acoustID ?? existing.acoustID,
                         rating: existing.rating
                     )
@@ -89,6 +93,7 @@ final class LibraryStore: ObservableObject {
                 tracks[track.id] = track
             }
         }
+        self.tracks = tracks
         rebuildDerivedCollections()
         save()
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
@@ -114,9 +119,11 @@ final class LibraryStore: ObservableObject {
     /// rows and the Fixer's own scan both find the artwork on the next refresh.
     func setArtworkCacheKey(_ key: String, forAlbumID albumID: String) {
         guard let album = albums[albumID] else { return }
+        var tracks = self.tracks
         for trackID in album.trackIDs {
             tracks[trackID]?.artworkCacheKey = key
         }
+        self.tracks = tracks
         rebuildDerivedCollections()
         save()
     }
@@ -144,7 +151,8 @@ final class LibraryStore: ObservableObject {
     func pruneTracks(from sourceID: MusicSourceID, keepingURIKeys keep: Set<String>) -> [Track] {
         let removed = tracks.values.filter { $0.source == sourceID && !keep.contains($0.uri.stableKey) }
         guard !removed.isEmpty else { return [] }
-        for track in removed { tracks.removeValue(forKey: track.id) }
+        let gone = Set(removed.map(\.id))
+        tracks = tracks.filter { !gone.contains($0.key) }
         rebuildDerivedCollections()
         save()
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
@@ -169,25 +177,32 @@ final class LibraryStore: ObservableObject {
     /// Hearts changed on a server.
     func setFavourite(_ on: Bool, for ids: [UUID]) {
         guard !ids.isEmpty else { return }
+        var tracks = self.tracks
         for id in ids { tracks[id]?.isFavourited = on }
+        self.tracks = tracks
         save()
         PlaybackService.shared.refreshFavourites()
     }
 
     // MARK: - Derived collections
     private func rebuildDerivedCollections() {
+        let tracks = self.tracks
         // Albums
         var albumMap: [String: Album] = [:]
         for track in tracks.values {
-            let key = "\(track.albumArtist.isEmpty ? track.artist : track.albumArtist)//\(track.album)"
-            if var album = albumMap[key] {
-                if !album.trackIDs.contains(track.id) { album.trackIDs.append(track.id) }
-                albumMap[key] = album
+            let artist = track.albumArtist.isEmpty ? track.artist : track.albumArtist
+            let key = Album.id(artist: artist, title: track.album)
+            if let album = albumMap[key] {
+                albumMap[key]?.trackIDs.append(track.id)
+                // Songs of one album can be tagged "Kings of Leon" and "Kings Of Leon". Always
+                // show the same one of the two.
+                if track.album < album.title { albumMap[key]?.title = track.album }
+                if artist < album.artist { albumMap[key]?.artist = artist }
             } else {
                 albumMap[key] = Album(
                     id: key,
                     title: track.album,
-                    artist: track.albumArtist.isEmpty ? track.artist : track.albumArtist,
+                    artist: artist,
                     year: track.year,
                     genre: track.genre,
                     trackIDs: [track.id],
@@ -195,26 +210,30 @@ final class LibraryStore: ObservableObject {
                 )
             }
         }
-        albums = albumMap
-
         // Sort each album's tracks by disc number then track number so the
         // order is deterministic regardless of dictionary-iteration order.
-        for key in albums.keys {
-            albums[key]?.trackIDs.sort { lhsID, rhsID in
+        for key in Array(albumMap.keys) {
+            albumMap[key]?.trackIDs.sort { lhsID, rhsID in
                 guard let lhs = tracks[lhsID], let rhs = tracks[rhsID] else { return false }
                 let lDisc = lhs.discNumber ?? 1
                 let rDisc = rhs.discNumber ?? 1
                 if lDisc != rDisc { return lDisc < rDisc }
-                return (lhs.trackNumber ?? 0) < (rhs.trackNumber ?? 0)
+                return (lhs.trackNumber ?? 0, lhs.title) < (rhs.trackNumber ?? 0, rhs.title)
             }
+            // The first song with a cover, so the album doesn't change its cover by chance.
+            let keys = albumMap[key]?.trackIDs.lazy.compactMap { tracks[$0]?.artworkCacheKey }
+            albumMap[key]?.artworkCacheKey = keys?.first
         }
+
+        albums = albumMap
 
         // Artists
         var artistMap: [String: Artist] = [:]
         for album in albumMap.values {
             let key = album.artist.lowercased()
             if var artist = artistMap[key] {
-                if !artist.albumIDs.contains(album.id) { artist.albumIDs.append(album.id) }
+                artist.albumIDs.append(album.id)
+                if album.artist < artist.name { artist.name = album.artist }
                 // Prefer an album that has artwork over one that doesn't.
                 if artist.artworkCacheKey == nil { artist.artworkCacheKey = album.artworkCacheKey }
                 artistMap[key] = artist

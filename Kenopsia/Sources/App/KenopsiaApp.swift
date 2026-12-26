@@ -26,7 +26,9 @@ struct KenopsiaApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .modifier(NewPlaylistPrompt(library: library, sources: sources))
                 .environmentObject(player)
+                .environmentObject(player.clock)
                 .environmentObject(library)
                 .environmentObject(sources)
                 .sheet(isPresented: Binding(
@@ -42,6 +44,7 @@ struct KenopsiaApp: App {
                     OnboardingView()
                         .environmentObject(sources)
                         .environmentObject(player)
+                .environmentObject(player.clock)
                         .interactiveDismissDisabled()
                 }
                 .onOpenURL { url in

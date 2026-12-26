@@ -249,16 +249,48 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
         return url
     }
 
+    func timedLyrics(songID: String) async -> [LyricsLine]? {
+        guard let url = try? apiURL("getLyricsBySongId", [URLQueryItem(name: "id", value: songID)]),
+              let (data, _) = try? await session.data(from: url) else { return nil }
+        return try? JSONDecoder().decode(SubsonicLyrics.self, from: data).timedLines
+    }
+
     /// The server's own picture for a cover ID, or nil if it has none.
     func coverArt(id: String) async -> Data? {
-        guard let (salt, token) = try? makeAuthTokens() else { return nil }
-        var comps = subsonicComponents(restPath: "/rest/getCoverArt.view")
-        comps.queryItems = authQueryItems(salt: salt, token: token) + [URLQueryItem(name: "id", value: id)]
-        guard let url = comps.url,
+        guard let cover = await picture(id: id).data else { return nil }
+        return await cover == standInCover() ? nil : cover
+    }
+
+    /// Navidrome sends a picture of a record for albums without a cover, and doesn't say so.
+    /// It sends the same one when asked for no cover in particular.
+    private func standInCover() async -> Data? {
+        if let standIn { return standIn.data }
+        let answer = await picture(id: "")
+        if answer.isReached { standIn = answer }
+        return answer.data
+    }
+    private var standIn: Picture?
+
+    /// Earlier versions kept the stand-in as if it were the cover. Takes those out, once.
+    private func removeStoredStandIns() async {
+        let done = "standInCoversRemoved_\(sourceID.rawValue)"
+        guard !UserDefaults.standard.bool(forKey: done) else { return }
+        let cover = await standInCover()
+        guard standIn != nil else { return }
+        if let cover {
+            ArtworkCache.shared.removeCopies(of: cover, keyPrefix: "subsonic_\(sourceID.rawValue)_")
+        }
+        UserDefaults.standard.set(true, forKey: done)
+    }
+
+    private struct Picture { var data: Data?, isReached = false }
+
+    private func picture(id: String) async -> Picture {
+        guard let url = try? apiURL("getCoverArt", [URLQueryItem(name: "id", value: id)]),
               let (data, response) = try? await session.data(from: url),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              response.mimeType?.hasPrefix("image/") == true else { return nil }
-        return data
+              let status = (response as? HTTPURLResponse)?.statusCode, status < 500 else { return Picture() }
+        let isPicture = status == 200 && response.mimeType?.hasPrefix("image/") == true
+        return Picture(data: isPicture ? data : nil, isReached: true)
     }
 
     // MARK: - Library fetch
@@ -309,6 +341,7 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
             offset += albums.count
             if albums.count < size { break }
         }
+        await removeStoredStandIns()
         return allTracks
     }
 
@@ -321,25 +354,12 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
         guard let url = comps.url else { return [] }
         let (data, _) = try await session.data(from: url)
         let response = try JSONDecoder().decode(SubsonicResponse<AlbumDetail>.self, from: data)
-        guard response.isOK else { return [] }
-        return (response.subsonicResponse.album?.song ?? []).map { song in
-            Track(
-                title:           song.title,
-                artist:          song.artist ?? "",
-                albumArtist:     song.albumArtist ?? song.artist ?? "",
-                album:           song.album ?? "",
-                genre:           song.genre ?? "",
-                year:            song.year,
-                trackNumber:     song.track,
-                discNumber:      song.discNumber,
-                source:          sourceID,
-                uri:             .subsonicID(serverID: sourceID.rawValue, trackID: song.id),
-                format:          AudioFormat(fileExtension: song.suffix ?? "") ?? .mp3,
-                durationSeconds: Double(song.duration ?? 0),
-                bitrateBps:      song.bitRate.map { $0 * 1000 },
-                artworkCacheKey: song.coverArt.map { "subsonic_\(sourceID.rawValue)_\($0)" }
-            )
-        }
+        // An album deleted meanwhile has no songs. Any other error must stop the scan: its
+        // songs would look deleted and be taken out of the library.
+        if response.isNotFound { return [] }
+        guard response.isOK else { throw SourceError.networkUnavailable }
+        let album = response.subsonicResponse.album
+        return (album?.song ?? []).map { $0.track(albumArtist: album?.artist, sourceID: sourceID) }
     }
 
     // MARK: - Token-based auth (Subsonic API 1.13.0+)

@@ -114,6 +114,18 @@ final class ArtworkCache {
         }
     }
 
+    /// Removes every stored picture that was made from `imageData`, for keys that start with `keyPrefix`.
+    func removeCopies(of imageData: Data, keyPrefix: String) {
+        guard let image = UIImage(data: imageData),
+              let wanted = resize(image, to: ArtSize.thumbnail.targetPx).jpegData(compressionQuality: 0.92),
+              let files = try? FileManager.default.contentsOfDirectory(at: diskURL, includingPropertiesForKeys: nil) else { return }
+        let prefix = safeName(keyPrefix), ending = ArtSize.thumbnail.suffix + ".jpg"
+        for file in files where file.lastPathComponent.hasPrefix(prefix) && file.lastPathComponent.hasSuffix(ending) {
+            // The names are safe already, so this finds the other sizes too.
+            if (try? Data(contentsOf: file)) == wanted { remove(forKey: String(file.lastPathComponent.dropLast(ending.count))) }
+        }
+    }
+
     // MARK: - Helpers
     private func cache(for size: ArtSize) -> NSCache<NSString, UIImage> {
         switch size {

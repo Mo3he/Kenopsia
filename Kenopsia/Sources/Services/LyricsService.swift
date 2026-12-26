@@ -4,7 +4,8 @@ import Foundation
 /// Fetches synced lyrics from:
 ///   1. Embedded LRC tags in the audio file
 ///   2. A sidecar .lrc file next to the audio file
-///   3. LRCLIB API (https://lrclib.net)
+///   3. The track's own Navidrome or Subsonic server
+///   4. LRCLIB API (https://lrclib.net)
 actor LyricsService {
     private let session: URLSession
     private let lrclibBaseURL = URL(string: "https://lrclib.net/api")!
@@ -22,7 +23,12 @@ actor LyricsService {
             if let lines = parseLRC(at: lrcURL) { return lines }
         }
 
-        // 2. Try LRCLIB
+        // 2. Try the server the song is on
+        if case .subsonicID(_, let id) = track.uri,
+           let server = await SourceResolver.shared.adapter(for: track.source) as? SubsonicSourceAdapter,
+           let lines = await server.timedLyrics(songID: id) { return lines }
+
+        // 3. Try LRCLIB
         return (try? await fetchFromLRCLIB(track: track)) ?? []
     }
 
@@ -54,9 +60,9 @@ actor LyricsService {
 
         guard let minStr = group(1), let secStr = group(2),
               let min = Double(minStr), let sec = Double(secStr) else { return nil }
-        let cs = group(3).flatMap { Double($0) } ?? 0
+        let fraction = group(3).flatMap { Double("0." + $0) } ?? 0
         let text = group(4) ?? ""
-        let timestamp = min * 60 + sec + cs / 100
+        let timestamp = min * 60 + sec + fraction
         return (timestamp, text)
     }
 
@@ -130,7 +136,7 @@ actor LyricsService {
         string.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
     }
 
-    private func parseLRC(content: String) -> [LyricsLine] {
+    func parseLRC(content: String) -> [LyricsLine] {
         var lines: [LyricsLine] = []
         for raw in content.components(separatedBy: .newlines) {
             guard let (ts, text) = parseLRCLine(raw) else { continue }

@@ -13,68 +13,89 @@ final class LibraryViewModel: ObservableObject {
     @Published var isScanningNow = false
     @Published var scanProgress: Double = 0
 
-    // MARK: - Computed from LibraryStore
-    var tracks: [Track] {
-        let base = Array(store.tracks.values)
-        let filtered = selectedSourceID.map { sid in base.filter { $0.source == sid } } ?? base
-        return applyFilter(filtered.sorted(by: sortOrder))
+    // MARK: - Lists from LibraryStore
+    /// Views ask for these every time they redraw, and sorting thousands of songs takes long,
+    /// so each list is kept until the library, the search text or the order changes.
+    private struct ListsKey: Equatable {
+        let revision: Int, order: LibrarySortOrder, filter: String, source: MusicSourceID?
+    }
+    private var listsKey: ListsKey?
+    private var lists: [String: Any] = [:]
+
+    private func kept<T>(_ name: String = #function, _ make: () -> T) -> T {
+        let key = ListsKey(revision: store.revision, order: sortOrder, filter: filterText, source: selectedSourceID)
+        if key != listsKey { (listsKey, lists) = (key, [:]) }
+        if let list = lists[name] as? T { return list }
+        let list = make()
+        lists[name] = list
+        return list
+    }
+
+    /// Every song of the chosen source, in order.
+    var sourceTracks: [Track] {
+        kept {
+            let base = Array(store.tracks.values)
+            return (selectedSourceID.map { sid in base.filter { $0.source == sid } } ?? base).sorted(by: sortOrder)
+        }
+    }
+
+    var tracks: [Track] { kept { applyFilter(sourceTracks) } }
+
+    var totalHours: Double { kept { sourceTracks.reduce(0) { $0 + $1.durationSeconds } / 3600 } }
+
+    /// Albums with a song from the chosen source.
+    private func albums(from sid: MusicSourceID) -> [Album] {
+        store.albums.values.filter { $0.trackIDs.contains { store.tracks[$0]?.source == sid } }
     }
 
     var albums: [Album] {
-        guard let sid = selectedSourceID else {
-            return Array(store.albums.values).sorted { $0.title < $1.title }
-        }
-        let sourceTrackIDs = Set(store.tracks.values.filter { $0.source == sid }.map { $0.id })
-        return store.albums.values
-            .filter { $0.trackIDs.contains { sourceTrackIDs.contains($0) } }
-            .sorted { $0.title < $1.title }
+        kept { (selectedSourceID.map(albums(from:)) ?? Array(store.albums.values)).sorted { $0.title < $1.title } }
     }
 
     var artists: [Artist] {
-        guard let sid = selectedSourceID else {
-            return Array(store.artists.values).sorted { $0.name < $1.name }
+        kept {
+            guard let sid = selectedSourceID else { return store.artists.values.sorted { $0.name < $1.name } }
+            let ids = Set(albums(from: sid).map(\.id))
+            return store.artists.values
+                .filter { $0.albumIDs.contains { ids.contains($0) } }
+                .sorted { $0.name < $1.name }
         }
-        let sourceTrackIDs = Set(store.tracks.values.filter { $0.source == sid }.map { $0.id })
-        let filteredAlbumIDs = Set(store.albums.values
-            .filter { $0.trackIDs.contains { sourceTrackIDs.contains($0) } }
-            .map { $0.id })
-        return store.artists.values
-            .filter { $0.albumIDs.contains { filteredAlbumIDs.contains($0) } }
-            .sorted { $0.name < $1.name }
     }
 
     var filteredAlbums: [Album] {
         guard !filterText.isEmpty else { return albums }
-        let q = filterText.lowercased()
-        return albums.filter {
-            $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q)
+        return kept {
+            let q = filterText.lowercased()
+            return albums.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
         }
     }
 
     var filteredArtists: [Artist] {
         guard !filterText.isEmpty else { return artists }
-        let q = filterText.lowercased()
-        return artists.filter { $0.name.lowercased().contains(q) }
+        return kept {
+            let q = filterText.lowercased()
+            return artists.filter { $0.name.lowercased().contains(q) }
+        }
     }
 
-    /// Genres present in the current source selection, derived on demand.
-    var genres: [Genre] { GenreIndex.sortedGenres(in: tracks) }
+    /// Genres present in the current source selection.
+    var genres: [Genre] { kept { GenreIndex.sortedGenres(in: tracks) } }
 
     var filteredGenres: [Genre] {
         guard !filterText.isEmpty else { return genres }
-        let q = filterText.lowercased()
-        return genres.filter { $0.name.lowercased().contains(q) }
+        return kept {
+            let q = filterText.lowercased()
+            return genres.filter { $0.name.lowercased().contains(q) }
+        }
     }
 
-    var playlists: [Playlist] { Array(store.playlists.values).sorted { $0.name < $1.name } }
+    var playlists: [Playlist] { kept { store.playlists.values.sorted { $0.name < $1.name } } }
 
     /// Playlists songs can be added to.
     var editablePlaylists: [Playlist] { playlists.filter { $0.kind == .manual && !$0.isReadOnly } }
 
     /// Source IDs that have at least one track in the library.
-    var populatedSourceIDs: Set<MusicSourceID> {
-        Set(store.tracks.values.map { $0.source })
-    }
+    var populatedSourceIDs: Set<MusicSourceID> { kept { Set(store.tracks.values.map(\.source)) } }
 
     // MARK: - Dependencies
     private let store: LibraryStore
@@ -123,12 +144,23 @@ final class LibraryViewModel: ObservableObject {
     func save(playlist: Playlist) { store.save(playlist: playlist) }
     func delete(playlistID: UUID) { store.delete(playlistID: playlistID) }
 
-    /// Add a track to an existing manual playlist.
-    func addTrack(_ trackID: UUID, to playlistID: UUID) {
-        guard var playlist = store.playlists[playlistID],
-              playlist.kind == .manual else { return }
-        guard !playlist.trackIDs.contains(trackID) else { return }
-        playlist.trackIDs.append(trackID)
+    /// Songs waiting for the name of their new playlist.
+    @Published var songsForNewPlaylist: [UUID]?
+
+    func createPlaylist(named name: String, with trackIDs: [UUID], on server: MusicSource? = nil) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var playlist = Playlist(name: name.isEmpty ? "New Playlist" : name)
+        playlist.trackIDs = trackIDs
+        playlist.server = server.map { ServerPlaylistLink(sourceID: $0.id.rawValue, playlistID: "", name: playlist.name, songIDs: []) }
+        store.save(playlist: playlist)
+    }
+
+    /// Adds songs to a manual playlist, leaving out the ones it already has.
+    func addTracks(_ trackIDs: [UUID], to playlistID: UUID) {
+        guard var playlist = store.playlists[playlistID], playlist.kind == .manual else { return }
+        let new = trackIDs.filter { !playlist.trackIDs.contains($0) }
+        guard !new.isEmpty else { return }
+        playlist.trackIDs += new
         playlist.dateModified = .now
         store.save(playlist: playlist)
     }

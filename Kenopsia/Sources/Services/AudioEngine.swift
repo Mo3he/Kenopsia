@@ -519,128 +519,15 @@ final class AudioEngine {
     /// until the old (fading) player has stopped so scheduleNext() can reuse it safely.
     var onCrossfadeCompleted: (() -> Void)?
 
-    // MARK: - Spectrum metering (FFT)
-    private(set) var meterLevels: [Float] = Array(repeating: 0, count: 14)
+    // MARK: - Spectrum metering
+    let meter = SpectrumMeter()
     private var isMeteringInstalled = false
-
-    // 14 log-spaced bands: 32 Hz → 16 kHz
-    private let bandEdges: [Float] = [20, 40, 63, 100, 160, 250, 400, 630,
-                                      1000, 1600, 2500, 4000, 6300, 10000, 20000]
-    private let fftSize = 2048
-    private var fftSetup: FFTSetup?
-    private var fftHannWindow: [Float] = []
-    private var fftAccumBuffer: [Float] = []
-    private var fftAccumCount = 0
-
-    private func setupFFT() {
-        let log2n = vDSP_Length(log2(Float(fftSize)))
-        fftSetup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
-        fftHannWindow = [Float](repeating: 0, count: fftSize)
-        vDSP_hann_window(&fftHannWindow, vDSP_Length(fftSize), Int32(vDSP_HANN_NORM))
-        fftAccumBuffer = [Float](repeating: 0, count: fftSize)
-        fftAccumCount = 0
-    }
-
-    private func teardownFFT() {
-        if let s = fftSetup { vDSP_destroy_fftsetup(s); fftSetup = nil }
-        fftAccumBuffer = []
-        fftAccumCount = 0
-    }
-
-    private func computeSpectrum(sampleRate: Float, setup: FFTSetup) -> [Float] {
-        let n    = fftSize
-        let half = n / 2
-        let log2n = vDSP_Length(log2(Float(n)))
-        let bandCount = bandEdges.count - 1
-
-        // Apply Hann window
-        var windowed = [Float](repeating: 0, count: n)
-        vDSP_vmul(fftAccumBuffer, 1, fftHannWindow, 1, &windowed, 1, vDSP_Length(n))
-
-        // Pack interleaved reals into split-complex (treat pairs as Re/Im)
-        var realPart = [Float](repeating: 0, count: half)
-        var imagPart = [Float](repeating: 0, count: half)
-        for i in 0..<half {
-            realPart[i] = windowed[i * 2]
-            imagPart[i] = windowed[i * 2 + 1]
-        }
-
-        // Forward FFT
-        realPart.withUnsafeMutableBufferPointer { rb in
-            imagPart.withUnsafeMutableBufferPointer { ib in
-                var sc = DSPSplitComplex(realp: rb.baseAddress!, imagp: ib.baseAddress!)
-                vDSP_fft_zrip(setup, &sc, 1, log2n, FFTDirection(FFT_FORWARD))
-            }
-        }
-
-        // Magnitude spectrum
-        var magnitudes = [Float](repeating: 0, count: half)
-        realPart.withUnsafeBufferPointer { rb in
-            imagPart.withUnsafeBufferPointer { ib in
-                var sc = DSPSplitComplex(
-                    realp: UnsafeMutablePointer(mutating: rb.baseAddress!),
-                    imagp: UnsafeMutablePointer(mutating: ib.baseAddress!)
-                )
-                vDSP_zvabs(&sc, 1, &magnitudes, 1, vDSP_Length(half))
-            }
-        }
-
-        // Normalise: full-scale sine → ~1.0
-        var scale = 2.0 / Float(n)
-        vDSP_vsmul(magnitudes, 1, &scale, &magnitudes, 1, vDSP_Length(half))
-
-        // Map bins to frequency bands
-        let freqPerBin = sampleRate / Float(n)
-        var bands = [Float](repeating: 0, count: bandCount)
-        for b in 0..<bandCount {
-            let lo = max(1, Int(bandEdges[b] / freqPerBin))
-            let hi = min(half - 1, Int(bandEdges[b + 1] / freqPerBin))
-            guard hi >= lo else { continue }
-            var sum: Float = 0
-            for i in lo...hi { sum += magnitudes[i] }
-            bands[b] = sum / Float(hi - lo + 1)  // mean magnitude per band
-        }
-        return bands
-    }
-
-    /// Serial queue for FFT work so the audio render thread is never blocked.
-    private let meterQueue = DispatchQueue(label: "kenopsia.metering", qos: .userInteractive)
 
     private func startMetering() {
         guard !isMeteringInstalled, engine.isRunning else { return }
-        setupFFT()
-        let outputNode = engine.mainMixerNode
-        let format = outputNode.outputFormat(forBus: 0)
-        outputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self,
-                  let channelData = buffer.floatChannelData,
-                  buffer.frameLength > 0 else { return }
-
-            // Copy samples off the render thread immediately.
-            let nFrames = Int(buffer.frameLength)
-            let nCh = min(Int(buffer.format.channelCount), 2)
-            var mono = [Float](repeating: 0, count: nFrames)
-            for i in 0..<nFrames {
-                var s: Float = 0
-                for ch in 0..<nCh { s += channelData[ch][i] }
-                mono[i] = s / Float(nCh)
-            }
-            let sampleRate = Float(buffer.format.sampleRate)
-
-            // Do all FFT work off the render thread.
-            self.meterQueue.async { [weak self] in
-                guard let self, let setup = self.fftSetup else { return }
-                let frameCount = min(nFrames, self.fftSize - self.fftAccumCount)
-                for i in 0..<frameCount {
-                    self.fftAccumBuffer[self.fftAccumCount + i] = mono[i]
-                }
-                self.fftAccumCount += frameCount
-                guard self.fftAccumCount >= self.fftSize else { return }
-
-                let bands = self.computeSpectrum(sampleRate: sampleRate, setup: setup)
-                self.fftAccumCount = 0
-                DispatchQueue.main.async { self.meterLevels = bands }
-            }
+        let output = engine.mainMixerNode
+        output.installTap(onBus: 0, bufferSize: 1024, format: output.outputFormat(forBus: 0)) { [meter] buffer, _ in
+            meter.add(buffer)
         }
         isMeteringInstalled = true
     }
@@ -649,8 +536,7 @@ final class AudioEngine {
         guard isMeteringInstalled else { return }
         engine.mainMixerNode.removeTap(onBus: 0)
         isMeteringInstalled = false
-        teardownFFT()
-        meterLevels = Array(repeating: 0, count: 14)
+        meter.reset()
     }
 
     // MARK: - Helpers

@@ -19,7 +19,7 @@ struct WatchLibrary {
             guard let playlist = UUID(uuidString: id).flatMap({ store.playlists[$0] }) else { return [] }
             return playlist.songs(in: store.tracks)
         case .album(let id):
-            return (store.albums[id]?.trackIDs ?? []).compactMap { store.tracks[$0] }
+            return (store.albums[id.lowercased()]?.trackIDs ?? []).compactMap { store.tracks[$0] }
         case .artist(let id):
             return albums(of: id).flatMap(\.trackIDs).compactMap { store.tracks[$0] }
         case .search(let text):

@@ -940,7 +940,7 @@ extension CarPlaySceneDelegate: CPNowPlayingTemplateObserver {
         guard let track = PlaybackService.shared.queue.currentTrack else { return }
         let store = LibraryStore.shared
         let artist = track.albumArtist.isEmpty ? track.artist : track.albumArtist
-        let albumKey = "\(artist)//\(track.album)"
+        let albumKey = Album.id(artist: artist, title: track.album)
         if let album = store.albums[albumKey] {
             pushAlbum(album, store: store)
         }

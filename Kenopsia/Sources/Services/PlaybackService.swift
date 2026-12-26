@@ -395,7 +395,7 @@ final class PlaybackService: ObservableObject {
         state.volume = clamped
     }
 
-    var meterLevels: [Float] { engine.meterLevels }
+    var meter: SpectrumMeter { engine.meter }
 
     // MARK: - Queue management (pass-through)
     func enqueue(_ track: Track) { queue.enqueue(track) }
@@ -666,7 +666,7 @@ final class PlaybackService: ObservableObject {
             apply(preset: sourcePreset)
             startPositionTimer()
 
-            Task { currentLyrics = await lyricsService.lyrics(for: track) }
+            loadLyrics(for: track)
 
             if !currentPathIsStream, let next = queue.nextTrack {
                 Task { await preScheduleNext(next) }
@@ -717,6 +717,16 @@ final class PlaybackService: ObservableObject {
         state.status = .paused
         updateNowPlayingPlaybackRate(0)
         writeStateToAppGroupNow()
+    }
+
+    private var lyricsTask: Task<Void, Never>?
+    private func loadLyrics(for track: Track) {
+        lyricsTask?.cancel()
+        lyricsTask = Task {
+            let lines = await lyricsService.lyrics(for: track)
+            // By now the next song may be on.
+            if !Task.isCancelled { currentLyrics = lines }
+        }
     }
 
     /// Reads the real tags of a cloud file that has just arrived, and updates the library,
@@ -1047,7 +1057,7 @@ final class PlaybackService: ObservableObject {
             state.nowPlayingArtworkCacheKey = track.artworkCacheKey
             updateNowPlayingInfo(track: track)
             startPositionTimer()
-            Task { currentLyrics = await lyricsService.lyrics(for: track) }
+            loadLyrics(for: track)
         } catch {
             state.status = .stopped
         }
@@ -1168,7 +1178,7 @@ final class PlaybackService: ObservableObject {
                     positionOffset = 0
                     updateNowPlayingInfo(track: track)
                     writeStateToAppGroupNow()
-                    Task { currentLyrics = await lyricsService.lyrics(for: track) }
+                    loadLyrics(for: track)
                     Task {
                         if let key = await ArtworkFetchService.shared.fetchIfNeeded(for: track) {
                             state.nowPlayingArtworkCacheKey = key
@@ -1296,7 +1306,7 @@ final class PlaybackService: ObservableObject {
             positionOffset = 0
             updateNowPlayingInfo(track: track)
             writeStateToAppGroupNow()
-            Task { currentLyrics = await lyricsService.lyrics(for: track) }
+            loadLyrics(for: track)
             Task {
                 if let key = await ArtworkFetchService.shared.fetchIfNeeded(for: track) {
                     state.nowPlayingArtworkCacheKey = key

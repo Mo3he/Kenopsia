@@ -372,3 +372,188 @@ enum TestAudio {
         return data
     }
 }
+
+// MARK: - Songs from a server
+@MainActor
+final class ServerSongTests: XCTestCase {
+    /// What Navidrome 0.66 sends, shortened.
+    private let answer = Data("""
+    {"subsonic-response":{"status":"ok","version":"1.16.1","album":{"id":"al1","name":"Hits","artist":"Various Artists","song":[
+      {"id":"1","title":"One","album":"Hits","artist":"Ann","track":1,"duration":200,"bitRate":320,"suffix":"mp3","coverArt":"mf-1",
+       "created":"2026-12-01T10:20:30.123456789Z","samplingRate":44100,"bitDepth":0,"channelCount":2,
+       "displayAlbumArtist":"Various Artists","explicitStatus":"explicit","replayGain":{"trackGain":-6.5,"albumGain":-7}},
+      {"id":"2","title":"Two","album":"Hits","artist":"Bob","track":2,"duration":100,"suffix":"flac","created":"2026-12-01T10:20:30Z","replayGain":{}}
+    ]}}}
+    """.utf8)
+
+    func testCompilationIsOneAlbumWithEverythingTheServerKnows() throws {
+        let source = MusicSourceID()
+        let album = try XCTUnwrap(JSONDecoder().decode(SubsonicResponse<AlbumDetail>.self, from: answer).subsonicResponse.album)
+        let tracks = (album.song ?? []).map { $0.track(albumArtist: album.artist, sourceID: source) }
+        let store = emptyStore()
+        store.merge(tracks: tracks, from: source)
+        XCTAssertEqual(store.albums.count, 1)
+        XCTAssertEqual(store.albums.values.first?.artist, "Various Artists")
+        XCTAssertEqual(tracks.map(\.artist), ["Ann", "Bob"])
+        XCTAssertEqual(tracks[0].replayGainTrack, -6.5)
+        XCTAssertEqual(tracks[0].sampleRateHz, 44100)
+        XCTAssertNil(tracks[0].bitDepth, "0 means unknown")
+        XCTAssertTrue(tracks[0].isExplicit)
+        XCTAssertFalse(tracks[1].isExplicit)
+        for track in tracks {
+            XCTAssertEqual(track.dateAdded.timeIntervalSince1970, 1_796_120_430, accuracy: 1)
+        }
+    }
+
+    func testTimedLyrics() async throws {
+        func lines(_ lyrics: String) throws -> [LyricsLine]? {
+            try JSONDecoder().decode(SubsonicLyrics.self, from: Data(
+                #"{"subsonic-response":{"status":"ok","lyricsList":{\#(lyrics)}}}"#.utf8)).timedLines
+        }
+        let timed = try lines(#""structuredLyrics":[{"lang":"xxx","synced":false,"line":[{"value":"no time"}]},{"lang":"eng","synced":true,"offset":-100,"line":[{"start":1500,"value":"hello"}]}]"#)
+        XCTAssertEqual(timed?.map(\.text), ["hello"])
+        XCTAssertEqual(timed?.first?.timestampSeconds ?? 0, 1.6, accuracy: 0.001)
+        XCTAssertNil(try lines(#""structuredLyrics":[{"lang":"xxx","synced":false,"line":[{"value":"no time"}]}]"#))
+        XCTAssertNil(try lines(""))
+        let file = await LyricsService().parseLRC(content: "[00:01.50]a\n[01:02.345]b\n[00:03]c")
+        XCTAssertEqual(file.map(\.timestampSeconds), [1.5, 3, 62.345])
+    }
+
+    func testMissingAlbumIsToldApartFromOtherErrors() throws {
+        func answer(_ code: Int) throws -> SubsonicResponse<AlbumDetail> {
+            try JSONDecoder().decode(SubsonicResponse<AlbumDetail>.self, from: Data(
+                #"{"subsonic-response":{"status":"failed","version":"1.16.1","error":{"code":\#(code),"message":"x"}}}"#.utf8))
+        }
+        XCTAssertTrue(try answer(70).isNotFound)
+        XCTAssertFalse(try answer(0).isNotFound)
+        XCTAssertFalse(try answer(0).isOK)
+    }
+}
+
+// MARK: - Library lists
+@MainActor
+final class LibraryListTests: XCTestCase {
+    private let source = MusicSourceID(), other = MusicSourceID()
+
+    private func song(_ title: String, album: String, from source: MusicSourceID) -> Track {
+        Track(title: title, artist: "A", albumArtist: "A", album: album, source: source,
+              uri: .localFile(path: "/\(title).mp3"), format: .mp3, durationSeconds: 3600)
+    }
+
+    func testKeptListsFollowEveryChange() throws {
+        let store = emptyStore()
+        let library = LibraryViewModel(libraryStore: store)
+        XCTAssertTrue(library.tracks.isEmpty)
+        store.merge(tracks: [song("b", album: "X", from: source), song("a", album: "Y", from: source)], from: source)
+        store.merge(tracks: [song("c", album: "Z", from: other)], from: other)
+        XCTAssertEqual(library.tracks.map(\.title), ["b", "a", "c"])
+        XCTAssertEqual(library.totalHours, 3)
+        library.sortOrder = .title
+        XCTAssertEqual(library.tracks.map(\.title), ["a", "b", "c"])
+        library.filterText = "x"
+        XCTAssertEqual(library.tracks.map(\.title), ["b"])
+        XCTAssertEqual(library.filteredAlbums.map(\.title), ["X"])
+        library.filterText = ""
+        library.selectedSourceID = other
+        XCTAssertEqual(library.albums.map(\.title), ["Z"])
+        XCTAssertEqual(library.artists.count, 1)
+        XCTAssertEqual(library.populatedSourceIDs, [source, other])
+        library.selectedSourceID = nil
+        var a = try XCTUnwrap(library.tracks.first)
+        a.isFavourited = true
+        store.update(track: a)
+        XCTAssertEqual(library.tracks.first?.isFavourited, true)
+        store.delete(trackID: a.id)
+        XCTAssertEqual(library.tracks.map(\.title), ["b", "c"])
+        store.save(playlist: Playlist(name: "P"))
+        XCTAssertEqual(library.playlists.map(\.name), ["P"])
+    }
+
+    func testSongsStartAPlaylistAndAreAddedOnce() throws {
+        let store = emptyStore(), library = LibraryViewModel(libraryStore: store)
+        store.merge(tracks: [song("a", album: "X", from: source), song("b", album: "X", from: source)], from: source)
+        let ids = library.tracks.map(\.id)
+        library.createPlaylist(named: "  Road trip ", with: [ids[0]])
+        let playlist = try XCTUnwrap(library.playlists.first)
+        XCTAssertEqual(playlist.name, "Road trip")
+        library.addTracks(ids, to: playlist.id)
+        XCTAssertEqual(library.playlists.first?.trackIDs, ids)
+    }
+
+    func testLargeLibraryIsQuickToRead() {
+        let store = emptyStore()
+        store.merge(tracks: (0..<6000).map { song("s\($0)", album: "al\($0 / 10)", from: source) }, from: source)
+        let library = LibraryViewModel(libraryStore: store)
+        _ = library.tracks
+        let start = Date()
+        for _ in 0..<1000 { XCTAssertEqual(library.tracks.count + library.albums.count, 6600) }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
+    }
+}
+
+// MARK: - Spectrum
+final class SpectrumTests: XCTestCase {
+    func testToneShowsInItsBandSixtyTimesASecond() {
+        let meter = SpectrumMeter()
+        meter.startWatching()
+        let tone = (0..<9600).map { Float(sin(2 * Double.pi * 1200 * Double($0) / 48_000)) }
+        meter.process(Array(tone[..<4800]), sampleRate: 48_000, arrivedAt: 10)
+        meter.process(Array(tone[4800...]), sampleRate: 48_000, arrivedAt: 10.1)
+        let levels = meter.levels(at: 10.15)
+        XCTAssertEqual(levels.firstIndex(of: levels.max()!), 8, "1000 to 1600 Hz")
+        var seen: [[Float]] = []
+        let rising = tone[..<4800].enumerated().map { $1 * Float($0) / 4800 }
+        meter.process(rising, sampleRate: 48_000, arrivedAt: 20)
+        for step in 0..<6 { seen.append(meter.levels(at: 20 + Double(step) / 60 + 0.001)) }
+        XCTAssertEqual(Set(seen).count, 6, "a new picture every 60th of a second")
+        XCTAssertEqual(meter.levels(at: 21).max(), 0, "silent when the sound stops")
+    }
+
+    func testBarsRiseFastFallSlowlyAndHoldTheirPeak() {
+        let bars = SpectrumBars(), loud = [Float](repeating: 1, count: 14)
+        for step in 0..<12 { bars.advance(to: Double(step) / 60, magnitudes: loud) }
+        XCTAssertGreaterThan(bars.levels[0], 0.95)
+        for step in 12..<30 { bars.advance(to: Double(step) / 60, magnitudes: []) }
+        XCTAssertLessThan(bars.levels[0], 0.3)
+        XCTAssertGreaterThan(bars.peaks[0], 0.95)
+        for step in 30..<400 { bars.advance(to: Double(step) / 60, magnitudes: []) }
+        XCTAssertEqual(bars.peaks[0], 0, accuracy: 0.01)
+    }
+}
+
+// MARK: - Albums and covers
+@MainActor
+final class AlbumTests: XCTestCase {
+    func testCapitalsDontSplitAnAlbum() {
+        let source = MusicSourceID(), store = emptyStore()
+        func song(_ n: Int, _ artist: String, _ album: String, cover: String?) -> Track {
+            Track(title: "\(n)", artist: artist, albumArtist: artist, album: album, trackNumber: n, source: source,
+                  uri: .localFile(path: "/\(n).mp3"), format: .mp3, durationSeconds: 1, artworkCacheKey: cover)
+        }
+        store.merge(tracks: [song(1, "Kings of Leon", "By the Way", cover: nil), song(2, "Kings Of Leon", "By The Way", cover: "two"),
+                             song(3, "Kings of Leon", "By the Way", cover: "three")], from: source)
+        XCTAssertEqual(store.albums.count, 1)
+        XCTAssertEqual(store.artists.count, 1)
+        let album = store.albums[Album.id(artist: "kings of leon", title: "by the way")]
+        XCTAssertEqual(album?.title, "By The Way")
+        XCTAssertEqual(album?.trackIDs.compactMap { store.tracks[$0]?.title }, ["1", "2", "3"])
+        XCTAssertEqual(album?.artworkCacheKey, "two")
+    }
+
+    func testStoredStandInsGoAndRealCoversStay() {
+        func picture(_ colour: UIColor) -> Data {
+            UIGraphicsImageRenderer(size: CGSize(width: 80, height: 80)).pngData { colour.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 80, height: 80)) }
+        }
+        let cache = ArtworkCache.shared, mine = "subsonic_\(UUID())_", other = "subsonic_\(UUID())_"
+        let standIn = picture(.blue)
+        cache.store(imageData: standIn, forKey: mine + "al-1")
+        cache.store(imageData: picture(.red), forKey: mine + "al-2")
+        cache.store(imageData: standIn, forKey: other + "al-1")
+        cache.removeCopies(of: standIn, keyPrefix: mine)
+        XCTAssertFalse(cache.hasArtwork(forKey: mine + "al-1"))
+        XCTAssertNil(cache.fullImage(forKey: mine + "al-1"))
+        XCTAssertTrue(cache.hasArtwork(forKey: mine + "al-2"))
+        XCTAssertTrue(cache.hasArtwork(forKey: other + "al-1"), "another server")
+        [mine + "al-2", other + "al-1"].forEach(cache.remove(forKey:))
+    }
+}

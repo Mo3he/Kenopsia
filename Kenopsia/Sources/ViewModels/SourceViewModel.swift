@@ -85,6 +85,11 @@ final class SourceViewModel: ObservableObject {
         }
     }
 
+    /// The server a new playlist belongs on: the one all its songs come from.
+    func homeServer(for tracks: [Track]) -> MusicSource? {
+        Set(tracks.map(\.source)).count == 1 ? servers(for: tracks).first : nil
+    }
+
     /// Puts a playlist on a server and keeps the two the same from then on.
     func upload(_ playlist: Playlist, to source: MusicSource) {
         var playlist = playlist

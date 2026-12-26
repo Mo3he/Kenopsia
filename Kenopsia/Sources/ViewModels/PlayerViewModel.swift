@@ -4,10 +4,14 @@ import Combine
 // MARK: - PlayerViewModel
 /// The single @EnvironmentObject for all playback UI.
 /// Thin bridge between PlaybackService and the SwiftUI layer.
+/// Every screen watches it, so it only changes when something really happens. The position,
+/// which moves all the time, is in `clock` for the few views that show it.
 @MainActor
 final class PlayerViewModel: ObservableObject {
     // MARK: - Published (forwarded from PlaybackService)
-    @Published var state = PlayerState()
+    /// Without the position: see `clock`.
+    @Published private(set) var state = PlayerState()
+    let clock = PlaybackClock()
     @Published var queue = Queue()
     @Published var lyrics: [LyricsLine] = []
     @Published var eqPreset: EQPreset = .flat
@@ -40,7 +44,7 @@ final class PlayerViewModel: ObservableObject {
 
     func setSleepTimer(_ timer: PlaybackService.SleepTimer?) { playback.setSleepTimer(timer) }
 
-    var meterLevels: [Float] { playback.meterLevels }
+    var meter: SpectrumMeter { playback.meter }
 
     func play(track: Track) {
         playback.enqueue(tracks: [track], playImmediately: true)
@@ -68,7 +72,15 @@ final class PlayerViewModel: ObservableObject {
 
     // MARK: - Binding
     private func bind() {
-        playback.$state.assign(to: &$state)
+        playback.$state
+            .sink { [weak self] new in
+                guard let self else { return }
+                if clock.seconds != new.positionSeconds { clock.seconds = new.positionSeconds }
+                var rest = new
+                rest.positionSeconds = 0
+                if rest != state { state = rest }
+            }
+            .store(in: &cancellables)
         playback.$queue.assign(to: &$queue)
         playback.$currentLyrics.assign(to: &$lyrics)
         playback.$playbackError.assign(to: &$playbackError)
@@ -82,4 +94,13 @@ final class PlayerViewModel: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
     }
+}
+
+// MARK: - PlaybackClock
+/// How far the current song is.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published fileprivate(set) var seconds: Double = 0
+
+    func progress(of duration: Double) -> Double { duration > 0 ? seconds / duration : 0 }
 }

@@ -66,7 +66,7 @@ actor ArtworkFetchService {
             return key
         }
 
-        await fetch(artist: track.artist, album: track.album, cacheKey: key)
+        await fetch(artist: track.albumArtist.isEmpty ? track.artist : track.albumArtist, album: track.album, cacheKey: key)
         return cache.hasArtwork(forKey: key) ? key : nil
     }
 
@@ -96,6 +96,8 @@ actor ArtworkFetchService {
 
     /// Fetch artwork for an album. Used by the bulk fixer and album detail view.
     func fetch(artist: String, album: String, cacheKey: String) async {
+        // Navidrome calls songs without an album "[Unknown Album]". A search finds anything.
+        guard !album.isEmpty, album != "[Unknown Album]" else { return }
         // 1. MusicBrainz + Cover Art Archive
         if let data = await fetchFromMusicBrainz(artist: artist, album: album) {
             cache.store(imageData: data, forKey: cacheKey)

@@ -8,6 +8,8 @@ final class WatchLibraryTests: XCTestCase {
 
     override func setUp() async throws {
         await MainActor.run {
+            // Left behind when an earlier run was cut short.
+            store.tracks.values.filter { $0.albumArtist == "Watch Band" }.forEach { store.delete(trackID: $0.id) }
             store.merge(tracks: (1...60).map { n in
                 Track(title: String(format: "Watch Song %02d", n), artist: "Watch Band", albumArtist: "Watch Band",
                       album: n <= 55 ? "Watch Album" : "Watch Extras", trackNumber: n, source: source,
@@ -22,7 +24,7 @@ final class WatchLibraryTests: XCTestCase {
 
     func testListsArriveInPages() {
         let library = WatchLibrary(store: store, queue: Queue())
-        let list = WatchList.album("Watch Band//Watch Album")
+        let list = WatchList.album(Album.id(artist: "Watch Band", title: "Watch Album"))
         let first = library.page(of: list, from: 0), second = library.page(of: list, from: 50)
         XCTAssertEqual(first.items.count, 50)
         XCTAssertEqual(first.total, 55)
@@ -33,14 +35,14 @@ final class WatchLibraryTests: XCTestCase {
     func testSearchPutsAlbumsBeforeSongs() {
         let library = WatchLibrary(store: store, queue: Queue())
         let page = library.page(of: .search("watch extras"), from: 0)
-        XCTAssertEqual(page.items.first?.opens, .album("Watch Band//Watch Extras"))
+        XCTAssertEqual(page.items.first?.opens, .album(Album.id(artist: "Watch Band", title: "Watch Extras")))
         XCTAssertEqual(page.items.filter { $0.opens == nil }.count, 5)
         XCTAssertTrue(library.page(of: .search("  "), from: 0).items.isEmpty)
     }
 
     func testPlayingASongKeepsItsListAsTheQueue() throws {
         let library = WatchLibrary(store: store, queue: Queue())
-        let list = WatchList.album("Watch Band//Watch Album")
+        let list = WatchList.album(Album.id(artist: "Watch Band", title: "Watch Album"))
         let song = library.page(of: list, from: 0).items[9]
         let queue = try XCTUnwrap(library.queue(for: WatchPlayRequest(list: list, songID: song.id)))
         XCTAssertEqual(queue.songs.count, 55)
@@ -50,7 +52,7 @@ final class WatchLibraryTests: XCTestCase {
 
     func testUpNextFollowsShuffleAndPointsBackIntoTheQueue() {
         let queue = Queue()
-        queue.replace(with: library(store).songs(in: .album("Watch Band//Watch Extras")), startAt: 1)
+        queue.replace(with: library(store).songs(in: .album(Album.id(artist: "Watch Band", title: "Watch Extras"))), startAt: 1)
         XCTAssertEqual(library(store, queue).page(of: .upNext, from: 0).items.map(\.id), ["2", "3", "4"])
         queue.toggleShuffle()
         let shuffled = library(store, queue).page(of: .upNext, from: 0).items
