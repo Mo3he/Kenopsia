@@ -45,6 +45,8 @@ final class ChromecastService: NSObject, ObservableObject {
         options.stopReceiverApplicationWhenEndingSession = true
         // Off by default: the buttons would change the silent phone instead of the speaker.
         options.physicalVolumeButtonsWillControlDeviceVolume = true
+        // Google collects usage data from the app unless this is set.
+        options.disableAnalyticsLogging = true
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().useDefaultExpandedMediaControls = false
 #endif
