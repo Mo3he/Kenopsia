@@ -22,6 +22,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Kenopsia/Sources
+      - path: Shared
       - path: Kenopsia/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Kenopsia/Resources/Assets.xcassets
@@ -127,6 +128,7 @@ targets:
     deploymentTarget: "10.0"
     sources:
       - path: KenopsiaWatch/Sources
+      - path: Shared
       - path: KenopsiaWatch/Resources/Assets.xcassets
     settings:
       base:

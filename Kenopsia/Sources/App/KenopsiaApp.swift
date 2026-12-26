@@ -19,7 +19,7 @@ private func widgetPlayPauseCallback(
 struct KenopsiaApp: App {
     @StateObject private var player = PlayerViewModel()
     @StateObject private var library = LibraryViewModel()
-    @StateObject private var sources = SourceViewModel()
+    @StateObject private var sources: SourceViewModel
     @AppStorage("hasLaunchedBefore") private var hasLaunchedBefore = false
 
     init() {
@@ -28,6 +28,11 @@ struct KenopsiaApp: App {
         #if canImport(GoogleCast)
         ChromecastService.setup()
         #endif
+        // Both right away, not with the first screen: CarPlay and the Watch can start the app
+        // without one, and playing from a server or a chosen folder needs the sources.
+        let sources = SourceViewModel()
+        _sources = StateObject(wrappedValue: sources)
+        WatchConnectivityService.shared.activate()
     }
 
     var body: some Scene {
@@ -51,7 +56,6 @@ struct KenopsiaApp: App {
                         .environmentObject(player)
                         .interactiveDismissDisabled()
                 }
-                .task { WatchConnectivityService.shared.activate() }
                 .task { registerWidgetNotifications() }
                 .task { await activateDemoModeIfNeeded() }
         }

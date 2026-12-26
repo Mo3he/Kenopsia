@@ -340,6 +340,14 @@ final class PlaybackService: ObservableObject {
     }
     /// Jump to a specific index in the current queue without replacing it.
     /// Preserves shuffle order and queue state.
+    /// Heart on or off, for the current song unless another is given.
+    func toggleFavourite(track: Track? = nil) {
+        guard let track = track ?? queue.currentTrack,
+              let idx = queue.tracks.firstIndex(where: { $0.id == track.id }) else { return }
+        queue.tracks[idx].isFavourited.toggle()
+        LibraryStore.shared.update(track: queue.tracks[idx])
+    }
+
     func skipTo(index: Int) {
         guard queue.tracks.indices.contains(index) else { return }
         queue.currentIndex = index

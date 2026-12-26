@@ -1,109 +1,171 @@
 import SwiftUI
+import WatchKit
 
 // MARK: - NowPlayingView
-/// The main watchOS view. Shows artwork, track metadata, a progress bar,
-/// and transport controls that send commands to the iPhone via WatchConnectivity.
+/// The song, over its cover, with big buttons. The Crown changes the iPhone's volume.
 struct NowPlayingView: View {
-    @EnvironmentObject var phone: PhoneConnectivityService
+    @EnvironmentObject private var phone: PhoneConnectivityService
 
     var body: some View {
-        VStack(spacing: 6) {
-            // Artwork
-            artworkView
-                .frame(width: 84, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            // Track info
-            VStack(spacing: 2) {
-                Text(phone.title.isEmpty ? "Not Playing" : phone.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-
-                if !phone.artist.isEmpty {
-                    Text(phone.artist)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(spacing: 1) {
+                Text(phone.title)
+                    .font(.headline)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                message
+                    .font(.footnote)
+                    .lineLimit(2)
             }
             .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-
-            // Progress bar
-            if phone.durationSeconds > 0 {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(.white.opacity(0.2))
-                            .frame(height: 3)
-                        Capsule()
-                            .fill(.white)
-                            .frame(width: geo.size.width * phone.progress, height: 3)
-                    }
-                }
-                .frame(height: 3)
-                .padding(.vertical, 2)
-            }
-
-            // Transport controls
-            HStack(spacing: 20) {
-                Button {
-                    phone.sendCommand("previous")
-                } label: {
-                    Image(systemName: "backward.fill")
-                        .font(.system(size: 18))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-
-                Button {
-                    phone.sendCommand("togglePlayPause")
-                } label: {
-                    Image(systemName: phone.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 24, weight: .bold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-
-                Button {
-                    phone.sendCommand("next")
-                } label: {
-                    Image(systemName: "forward.fill")
-                        .font(.system(size: 18))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-            }
+            Spacer(minLength: 4)
+            ProgressLine()
+            Spacer(minLength: 4)
+            transport
+            Spacer(minLength: 4)
+            extras
         }
-        .padding(.horizontal, 8)
-        .overlay(alignment: .top) {
-            if !phone.isPhoneReachable {
-                Text("iPhone not reachable")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(.black.opacity(0.5), in: Capsule())
-                    .padding(.top, 2)
-            }
-        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 12)
+        .ignoresSafeArea(edges: .bottom)
+        // Everything has to fit on one screen, also on a 40 mm Watch.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .containerBackground(for: .navigation) { CoverBackground(data: phone.artworkData) }
     }
 
     @ViewBuilder
-    private var artworkView: some View {
-        if let data = phone.artworkData, let img = UIImage(data: data) {
-            Image(uiImage: img)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-        } else {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(.white.opacity(0.1))
-                .overlay {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.secondary)
-                }
+    private var message: some View {
+        if phone.isDisconnected {
+            Label("iPhone not connected", systemImage: "iphone.slash").foregroundStyle(.orange)
+        } else if !phone.playbackError.isEmpty {
+            Text(phone.playbackError).foregroundStyle(.orange)
+        } else if !phone.artist.isEmpty {
+            Text(phone.artist).foregroundStyle(.white.opacity(0.75))
         }
     }
+
+    private var transport: some View {
+        HStack {
+            transportButton("backward.fill", "Previous") { phone.send(.previous) }
+            Button { phone.send(.togglePlayPause) } label: {
+                Group {
+                    if phone.isLoading {
+                        ProgressView()
+                    } else {
+                        Image(systemName: phone.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title2)
+                    }
+                }
+                .frame(width: 54, height: 54)
+                .background(Color.kenopsiaCyan, in: Circle())
+                .foregroundStyle(.black)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(phone.isLoading ? "Loading" : phone.isPlaying ? "Pause" : "Play")
+            transportButton("forward.fill", "Next") { phone.send(.next) }
+        }
+    }
+
+    private func transportButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.title3)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var extras: some View {
+        HStack(spacing: 0) {
+            toggle(phone.isFavourite ? "heart.fill" : "heart", "Favourite", isOn: phone.isFavourite) {
+                phone.send(.toggleFavourite)
+            }
+            toggle("shuffle", "Shuffle", isOn: phone.isShuffled) { phone.send(.toggleShuffle) }
+            toggle(phone.repeatMode == "one" ? "repeat.1" : "repeat", "Repeat", isOn: phone.repeatMode != "off") {
+                phone.send(.cycleRepeat)
+            }
+            PhoneVolume()
+                .frame(maxWidth: .infinity, maxHeight: 30)
+                .accessibilityLabel("iPhone volume")
+        }
+    }
+
+    private func toggle(_ icon: String, _ label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(isOn ? Color.kenopsiaCyan : .white.opacity(0.65))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+// MARK: - ProgressLine
+private struct ProgressLine: View {
+    @EnvironmentObject private var phone: PhoneConnectivityService
+
+    var body: some View {
+        if phone.durationSeconds > 0 {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let position = phone.position(at: context.date)
+                HStack(spacing: 6) {
+                    Text(Self.time(position))
+                    Capsule()
+                        .fill(.white.opacity(0.25))
+                        .overlay(alignment: .leading) {
+                            Capsule().scale(x: position / phone.durationSeconds, anchor: .leading).fill(.white)
+                        }
+                        .frame(height: 4)
+                    Text("-" + Self.time(phone.durationSeconds - position))
+                }
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.white.opacity(0.75))
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private static func time(_ seconds: Double) -> String {
+        let s = Int(max(0, seconds))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                         : String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - CoverBackground
+private struct CoverBackground: View {
+    let data: Data?
+
+    var body: some View {
+        if let data, let image = UIImage(data: data) {
+            Color.black
+                .overlay { Image(uiImage: image).resizable().scaledToFill() }
+                .clipped()
+                .overlay(LinearGradient(colors: [.black.opacity(0.45), .black.opacity(0.8)],
+                                        startPoint: .top, endPoint: .bottom))
+                .ignoresSafeArea()
+        } else {
+            LinearGradient(colors: [Color.kenopsiaCyan.opacity(0.35), .black], startPoint: .top, endPoint: .bottom)
+        }
+    }
+}
+
+// MARK: - PhoneVolume
+/// Apple's own control for the iPhone's volume. Focused, so turning the Crown works at once.
+private struct PhoneVolume: WKInterfaceObjectRepresentable {
+    func makeWKInterfaceObject(context: Context) -> WKInterfaceVolumeControl {
+        let control = WKInterfaceVolumeControl(origin: .companion)
+        control.setTintColor(UIColor(Color.kenopsiaCyan))
+        DispatchQueue.main.async { control.focus() }
+        return control
+    }
+
+    func updateWKInterfaceObject(_ control: WKInterfaceVolumeControl, context: Context) {}
 }

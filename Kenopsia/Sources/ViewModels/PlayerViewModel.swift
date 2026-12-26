@@ -34,10 +34,7 @@ final class PlayerViewModel: ObservableObject {
     func toggleFavourite() { toggleFavourite(track: queue.currentTrack) }
 
     func toggleFavourite(track: Track?) {
-        guard let track,
-              let idx = queue.tracks.firstIndex(where: { $0.id == track.id }) else { return }
-        queue.tracks[idx].isFavourited.toggle()
-        LibraryStore.shared.update(track: queue.tracks[idx])
+        playback.toggleFavourite(track: track)
     }
 
     var meterLevels: [Float] { playback.meterLevels }
