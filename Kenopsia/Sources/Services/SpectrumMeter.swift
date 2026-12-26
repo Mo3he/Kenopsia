@@ -12,6 +12,16 @@ final class SpectrumMeter: @unchecked Sendable {
     static let bandCount = 14
     static let framesPerSecond = 60.0
 
+    /// One picture of the sound.
+    private struct Frame {
+        let time: CFTimeInterval
+        let bands: [Float]
+        let wave: [Float]
+    }
+
+    /// Points in the picture of the sound wave.
+    static let wavePoints = 128
+
     /// 14 log-spaced bands: 32 Hz to 16 kHz.
     private let bandEdges: [Float] = [20, 40, 63, 100, 160, 250, 400, 630,
                                       1000, 1600, 2500, 4000, 6300, 10000, 20000]
@@ -24,7 +34,7 @@ final class SpectrumMeter: @unchecked Sendable {
     private var recent: [Float]
 
     private let lock = NSLock()
-    private var frames: [(time: CFTimeInterval, bands: [Float])] = []
+    private var frames: [Frame] = []
     private var watchers = 0
     private var lastBlock: CFTimeInterval = 0
     private var soundDelay: Double = 0
@@ -51,11 +61,18 @@ final class SpectrumMeter: @unchecked Sendable {
 
     /// Magnitude per band, 0 to 1, for this moment (`CACurrentMediaTime`).
     func levels(at time: CFTimeInterval) -> [Float] {
+        frame(at: time)?.bands ?? [Float](repeating: 0, count: Self.bandCount)
+    }
+
+    /// The sound wave itself, -1 to 1, for this moment. Empty when nothing plays.
+    func wave(at time: CFTimeInterval) -> [Float] { frame(at: time)?.wave ?? [] }
+
+    private func frame(at time: CFTimeInterval) -> Frame? {
         lock.withLock {
             guard let index = frames.lastIndex(where: { $0.time <= time }),
-                  time - frames[index].time < 0.25 else { return [Float](repeating: 0, count: Self.bandCount) }
+                  time - frames[index].time < 0.25 else { return nil }
             frames.removeFirst(index)
-            return frames[0].bands
+            return frames[0]
         }
     }
 
@@ -97,10 +114,11 @@ final class SpectrumMeter: @unchecked Sendable {
     func process(_ block: [Float], sampleRate: Double, arrivedAt: CFTimeInterval) {
         let samples = recent + block
         let hop = max(1, Int(sampleRate / Self.framesPerSecond))
-        var new: [(time: CFTimeInterval, bands: [Float])] = []
+        var new: [Frame] = []
         for end in stride(from: min(hop, block.count), through: block.count, by: hop) {
-            let bands = spectrum(of: samples[end..<(end + size)], sampleRate: Float(sampleRate))
-            new.append((arrivedAt + Double(end - min(hop, block.count)) / sampleRate, bands))
+            let latest = samples[end..<(end + size)]
+            new.append(Frame(time: arrivedAt + Double(end - min(hop, block.count)) / sampleRate,
+                             bands: spectrum(of: latest, sampleRate: Float(sampleRate)), wave: Self.wave(of: latest)))
         }
         recent = Array(samples.suffix(size))
         lock.withLock {
@@ -109,6 +127,14 @@ final class SpectrumMeter: @unchecked Sendable {
             frames.removeAll { $0.time >= first }
             frames.append(contentsOf: new)
         }
+    }
+
+    /// Starts where the wave rises through the middle, so that it doesn't jump about.
+    private static func wave(of samples: ArraySlice<Float>) -> [Float] {
+        let step = 8, length = wavePoints * step
+        let latestStart = samples.endIndex - length
+        let start = (samples.startIndex + 1..<latestStart).first { samples[$0 - 1] < 0 && samples[$0] >= 0 } ?? latestStart
+        return (0..<wavePoints).map { vDSP.mean(samples[(start + $0 * step)..<(start + ($0 + 1) * step)]) }
     }
 
     private func spectrum(of samples: ArraySlice<Float>, sampleRate: Float) -> [Float] {

@@ -14,6 +14,7 @@ final class PlayerViewModel: ObservableObject {
     let clock = PlaybackClock()
     @Published var queue = Queue()
     @Published var lyrics: [LyricsLine] = []
+    @Published private(set) var isLoadingLyrics = false
     @Published var eqPreset: EQPreset = .flat
     /// Why the current track couldn't be played, or nil.
     @Published var playbackError: String?
@@ -84,6 +85,7 @@ final class PlayerViewModel: ObservableObject {
             .store(in: &cancellables)
         playback.$queue.assign(to: &$queue)
         playback.$currentLyrics.assign(to: &$lyrics)
+        playback.$isLoadingLyrics.assign(to: &$isLoadingLyrics)
         playback.$playbackError.assign(to: &$playbackError)
         playback.$sleepTimer.assign(to: &$sleepTimer)
         playback.$currentEQPreset.assign(to: &$eqPreset)

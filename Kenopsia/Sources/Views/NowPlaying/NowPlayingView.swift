@@ -57,44 +57,62 @@ struct NowPlayingView: View {
     private func cover(isWide: Bool) -> some View {
         Group {
             if showingLyrics {
-                if player.lyrics.isEmpty {
-                    VStack(spacing: 12) {
-                        Spacer()
-                        Image(systemName: "text.quote")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.white.opacity(0.2))
-                        Text("No lyrics available")
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.35))
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false } }
-                    .transition(.opacity)
-                } else {
-                    TimedLyricsView(lines: player.lyrics)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.opacity)
-                        .padding(.horizontal, 24)
-                        .overlay(alignment: .topTrailing) {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false }
-                            } label: {
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.6))
-                                    .padding(10)
-                                    .background(Color.white.opacity(0.08), in: Circle())
-                            }
-                            .padding(.trailing, 8)
-                            .padding(.top, 4)
-                        }
-                }
+                lyricsDisplay
             } else {
                 artworkDisplay(isWide: isWide)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var lyricsDisplay: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("LYRICS")
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(.white.opacity(0.75))
+                Spacer()
+                Button(action: toggleLyrics) {
+                    Label("Show Cover", systemImage: "photo")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.white.opacity(0.12), in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            .padding(.horizontal, 24)
+
+            Group {
+                if !player.lyrics.isEmpty {
+                    TimedLyricsView(lines: player.lyrics)
+                        // A new song starts at its own first line.
+                        .id(player.lyrics.first?.id)
+                } else if player.isLoadingLyrics {
+                    ProgressView("Looking for lyrics…")
+                        .tint(.white)
+                        .foregroundStyle(.white.opacity(0.6))
+                } else {
+                    VStack(spacing: 12) {
+                        Image(systemName: "quote.bubble")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.white.opacity(0.4))
+                        Text("No lyrics found for this song")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .transition(.opacity)
+    }
+
+    private func toggleLyrics() {
+        withAnimation(.easeInOut(duration: 0.25)) { showingLyrics.toggle() }
     }
 
     private func controls(isWide: Bool, isShort: Bool) -> some View {
@@ -123,7 +141,7 @@ struct NowPlayingView: View {
                 .padding(.bottom, 8)
 
             if vuMeterEnabled, !isShort, !isAppleMusicTrack, !castService.isCasting, player.canShowSpectrum {
-                vuMeter
+                VisualizerView(meter: player.meter, isPlaying: player.state.status == .playing)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 14)
             }
@@ -186,7 +204,7 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, isWide ? 24 : 40)
         .padding(.bottom, isWide ? 16 : 0)
-        .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics.toggle() } }
+        .onTapGesture(perform: toggleLyrics)
         .transition(.opacity)
     }
 
@@ -275,25 +293,6 @@ struct NowPlayingView: View {
             )
     }
 
-    private var vuMeter: some View {
-        VStack(spacing: 4) {
-            SpectrumView(meter: player.meter, isPlaying: player.state.status == .playing)
-                .frame(height: 40)
-            // Frequency labels
-            HStack(alignment: .top, spacing: 0) {
-                Text("32").frame(maxWidth: .infinity, alignment: .leading)
-                Text("100").frame(maxWidth: .infinity)
-                Text("500").frame(maxWidth: .infinity)
-                Text("2K").frame(maxWidth: .infinity)
-                Text("8K").frame(maxWidth: .infinity)
-                Text("16K").frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .font(.system(size: 7, weight: .semibold, design: .monospaced))
-            .tracking(0.3)
-            .foregroundStyle(.white.opacity(0.2))
-        }
-    }
-
     private var volumeRow: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill")
@@ -329,9 +328,21 @@ struct NowPlayingView: View {
 
     private var bottomToolbar: some View {
         HStack {
+            Button(action: toggleLyrics) {
+                VStack(spacing: 3) {
+                    Image(systemName: showingLyrics ? "quote.bubble.fill" : "quote.bubble").frame(height: 22)
+                    Text("LYRICS")
+                        .font(.system(size: 8, weight: .bold))
+                        .tracking(1)
+                }
+                .foregroundStyle(showingLyrics ? accent : .white.opacity(0.45))
+            }
+            .accessibilityLabel("Lyrics")
+            .accessibilityValue(showingLyrics ? "On" : "Off")
+            Spacer()
             Button { showingEQ.toggle() } label: {
                 VStack(spacing: 3) {
-                    Image(systemName: "slider.horizontal.3")
+                    Image(systemName: "slider.horizontal.3").frame(height: 22)
                     Text("EQ")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(1)
@@ -340,7 +351,7 @@ struct NowPlayingView: View {
             Spacer()
             Button { player.showingQueue.toggle() } label: {
                 VStack(spacing: 3) {
-                    Image(systemName: "list.bullet")
+                    Image(systemName: "list.bullet").frame(height: 22)
                     Text("QUEUE")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(1)
@@ -352,7 +363,7 @@ struct NowPlayingView: View {
                 showingTagEditor = true
             } label: {
                 VStack(spacing: 3) {
-                    Image(systemName: "tag")
+                    Image(systemName: "tag").frame(height: 22)
                     Text("TAG")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(1)
@@ -362,7 +373,7 @@ struct NowPlayingView: View {
             Spacer()
             VStack(spacing: 3) {
                 AirPlayButtonView()
-                    .frame(width: 22, height: 20)
+                    .frame(width: 22, height: 22)
                 Text("OUTPUT")
                     .font(.system(size: 8, weight: .bold))
                     .tracking(1)
@@ -383,7 +394,7 @@ struct NowPlayingView: View {
                 subject: Text("Listening to")
             ) {
                 VStack(spacing: 3) {
-                    Image(systemName: "square.and.arrow.up")
+                    Image(systemName: "square.and.arrow.up").frame(height: 22)
                     Text("SHARE")
                         .font(.system(size: 8, weight: .bold))
                         .tracking(1)
@@ -392,10 +403,8 @@ struct NowPlayingView: View {
         }
         .font(.system(size: 18))
         .foregroundStyle(.white.opacity(0.45))
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 24)
     }
-
-    // MARK: - VU animation
 
     private var shareText: String {
         guard let track = player.queue.currentTrack else { return "" }

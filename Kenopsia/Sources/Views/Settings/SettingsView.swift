@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("appearanceMode")    var appearanceMode = "system"
     @AppStorage("accentColorHex")    var accentColorHex = "00D9E6"
     @AppStorage("vuMeterEnabled")    var vuMeterEnabled = true
+    @AppStorage(VisualizerStyle.settingKey) var visualizerStyle = VisualizerStyle.retro
     @AppStorage(MobileData.settingKey) var mobileData = MobileData.original
 
     private var accentColorBinding: Binding<Color> {
@@ -38,7 +39,12 @@ struct SettingsView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Toggle("Spectrum Analyzer", isOn: $vuMeterEnabled)
+                    Toggle("Visualizer", isOn: $vuMeterEnabled)
+                    if vuMeterEnabled {
+                        Picker("Visualizer Style", selection: $visualizerStyle) {
+                            ForEach(VisualizerStyle.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                        }
+                    }
                 }
 
                 Section("Playback") {

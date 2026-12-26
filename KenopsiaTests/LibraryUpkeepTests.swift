@@ -509,6 +509,35 @@ final class SpectrumTests: XCTestCase {
         XCTAssertEqual(meter.levels(at: 21).max(), 0, "silent when the sound stops")
     }
 
+    func testScopeShowsTheWaveAndHoldsItStill() {
+        let meter = SpectrumMeter()
+        meter.startWatching()
+        // Not a whole number of waves per picture, so it would run if it wasn't held.
+        let tone = (0..<9600).map { Float(0.5 * sin(2 * Double.pi * 210 * Double($0) / 48_000)) }
+        meter.process(tone, sampleRate: 48_000, arrivedAt: 10)
+        for time in [10.06, 10.1, 10.15] {
+            let wave = meter.wave(at: time)
+            XCTAssertEqual(wave.count, SpectrumMeter.wavePoints)
+            XCTAssertEqual(wave.max()!, 0.5, accuracy: 0.02)
+            XCTAssertEqual(wave.min()!, -0.5, accuracy: 0.02)
+            XCTAssertEqual(wave[0], 0, accuracy: 0.12)
+            XCTAssertGreaterThan(wave[3], wave[0])
+        }
+        XCTAssertEqual(meter.wave(at: 20), [])
+
+        let bars = SpectrumBars()
+        bars.advance(to: 0, magnitudes: [], wave: [Float](repeating: 5, count: SpectrumMeter.wavePoints))
+        XCTAssertLessThanOrEqual(bars.wave.max()!, 1, "loud music stays inside")
+        for step in 1..<120 { bars.advance(to: Double(step) / 60, magnitudes: []) }
+        XCTAssertEqual(bars.wave.max()!, 0, accuracy: 0.01, "flat after the music stops")
+    }
+
+    func testTapsGoThroughEveryStyleAndRound() {
+        var style = VisualizerStyle.retro, seen: [VisualizerStyle] = []
+        repeat { seen.append(style); style = style.next } while style != .retro && seen.count < 10
+        XCTAssertEqual(seen, VisualizerStyle.allCases)
+    }
+
     func testBarsRiseFastFallSlowlyAndHoldTheirPeak() {
         let bars = SpectrumBars(), loud = [Float](repeating: 1, count: 14)
         for step in 0..<12 { bars.advance(to: Double(step) / 60, magnitudes: loud) }

@@ -30,6 +30,10 @@ struct LyricsView: View {
                 }
                 .padding(.vertical, 40)
             }
+            // Opened in the middle of a song: start at the line being sung.
+            .onAppear {
+                if let idx = currentIndex { proxy.scrollTo(lines[idx].id, anchor: .center) }
+            }
             .onChange(of: currentIndex) { _, newIndex in
                 if let idx = newIndex {
                     withAnimation(.easeInOut(duration: 0.4)) {

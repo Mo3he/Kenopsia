@@ -22,6 +22,7 @@ final class PlaybackService: ObservableObject {
     @Published private(set) var state = PlayerState()
     @Published private(set) var queue = Queue()
     @Published private(set) var currentLyrics: [LyricsLine] = []
+    @Published private(set) var isLoadingLyrics = false
     @Published private(set) var currentEQPreset: EQPreset = .flat
     /// Why the current track couldn't be played, in plain language. nil when all is well.
     @Published private(set) var playbackError: String?
@@ -810,10 +811,14 @@ final class PlaybackService: ObservableObject {
     private var lyricsTask: Task<Void, Never>?
     private func loadLyrics(for track: Track) {
         lyricsTask?.cancel()
+        currentLyrics = []
+        isLoadingLyrics = true
         lyricsTask = Task {
             let lines = await lyricsService.lyrics(for: track)
             // By now the next song may be on.
-            if !Task.isCancelled { currentLyrics = lines }
+            guard !Task.isCancelled else { return }
+            currentLyrics = lines
+            isLoadingLyrics = false
         }
     }
 
@@ -1828,6 +1833,10 @@ final class PlaybackService: ObservableObject {
         stopPositionTimer()
         state = demoState
         queue.replace(with: demoQueue.tracks, startAt: demoQueue.currentIndex)
+        currentLyrics = ["Made-up words to try the lyrics", "A quiet street, the lights are low", "The radio is playing slow",
+                         "We leave the window open wide", "And let the evening come inside", "A longer line that has to go over two rows on a small phone",
+                         "Nobody here, but still a sound", "The empty rooms go round and round", "One more song before we go", "The last line of the song"]
+            .enumerated().map { LyricsLine(id: UUID(), timestampSeconds: 20 + Double($0) * 15, text: $1) }
     }
 #endif
 }
