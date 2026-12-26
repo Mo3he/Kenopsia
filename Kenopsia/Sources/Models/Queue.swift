@@ -28,6 +28,13 @@ final class Queue: ObservableObject, Codable {
     }
 
     var nextIndex: Int? {
+        if repeatMode == .one { return currentIndex }
+        return skipIndex
+    }
+
+    /// Where the Next button goes. Differs from `nextIndex` for Repeat One, which repeats
+    /// a song that ends by itself but shouldn't trap someone who asks for the next one.
+    var skipIndex: Int? {
         if shuffleMode == .on, !shuffledOrder.isEmpty {
             guard let pos = shuffledOrder.firstIndex(of: currentIndex) else { return nil }
             let nextPos = pos + 1
@@ -35,9 +42,8 @@ final class Queue: ObservableObject, Codable {
             return repeatMode == .all ? shuffledOrder.first : nil
         }
         switch repeatMode {
-        case .one:  return currentIndex
         case .all:  return (currentIndex + 1) % max(tracks.count, 1)
-        case .off:
+        case .off, .one:
             let next = currentIndex + 1
             return next < tracks.count ? next : nil
         }
@@ -48,27 +54,40 @@ final class Queue: ObservableObject, Codable {
         if let idx = tracks.firstIndex(of: track) {
             currentIndex = idx
         } else {
-            tracks.insert(track, at: currentIndex + 1)
-            currentIndex += 1
+            enqueue(tracks: [track], playImmediately: true)
         }
     }
 
     func enqueue(_ track: Track) {
         let insertAt = min(currentIndex + 1, tracks.count)
-        tracks.insert(track, at: insertAt)
+        insert([track], at: insertAt)
     }
 
     func enqueueLast(_ track: Track) {
-        tracks.append(track)
+        insert([track], at: tracks.count, playNext: false)
     }
 
     func enqueue(tracks newTracks: [Track], playImmediately: Bool = false) {
         if playImmediately {
             let insertAt = min(currentIndex + 1, tracks.count)
-            tracks.insert(contentsOf: newTracks, at: insertAt)
+            insert(newTracks, at: insertAt)
             currentIndex = insertAt
         } else {
-            tracks.append(contentsOf: newTracks)
+            insert(newTracks, at: tracks.count, playNext: false)
+        }
+    }
+
+    /// Inserts tracks and keeps the shuffle order in step: the indices after the insertion
+    /// point move up, and the new tracks come right after the current one, or last.
+    private func insert(_ newTracks: [Track], at index: Int, playNext: Bool = true) {
+        tracks.insert(contentsOf: newTracks, at: index)
+        guard shuffleMode == .on, !shuffledOrder.isEmpty else { return }
+        shuffledOrder = shuffledOrder.map { $0 >= index ? $0 + newTracks.count : $0 }
+        let added = Array(index ..< index + newTracks.count)
+        if playNext, let position = shuffledOrder.firstIndex(of: currentIndex) {
+            shuffledOrder.insert(contentsOf: added, at: position + 1)
+        } else {
+            shuffledOrder.append(contentsOf: added.shuffled())
         }
     }
 
@@ -135,6 +154,8 @@ final class Queue: ObservableObject, Codable {
 
     // MARK: - Shuffle helpers
     private func rebuildShuffle() {
+        // An empty queue (Clear Queue) has nothing to shuffle.
+        guard tracks.indices.contains(currentIndex) else { shuffledOrder = []; return }
         var order = Array(tracks.indices)
         order.remove(at: currentIndex)
         order.shuffle()
