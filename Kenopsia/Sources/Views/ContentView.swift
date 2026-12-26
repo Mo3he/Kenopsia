@@ -93,7 +93,7 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if player.state.status != .stopped {
-                Color.clear.frame(height: 66)
+                Color.clear.frame(height: MiniPlayerView.clearance)
             }
         }
         .overlay(alignment: .bottom) {

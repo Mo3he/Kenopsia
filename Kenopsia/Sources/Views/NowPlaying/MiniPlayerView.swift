@@ -3,6 +3,9 @@ import SwiftUI
 // MARK: - MiniPlayerView
 /// Compact now-playing bar that sits above the tab bar.
 struct MiniPlayerView: View {
+    /// Room to leave under content so the player doesn't cover it.
+    static let clearance: CGFloat = 84
+
     @EnvironmentObject var player: PlayerViewModel
     @Environment(\.kAccent) var accent
 

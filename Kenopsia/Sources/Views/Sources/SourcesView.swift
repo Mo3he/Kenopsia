@@ -23,7 +23,7 @@ struct SourcesView: View {
                     WiFiTransferRow()
                 }
             }
-            .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+            .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
             .navigationTitle("Sources")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -204,7 +204,7 @@ struct SourceDetailView: View {
                 }
             }
         }
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .navigationTitle(source.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: source) { _, newSource in sources.update(source: newSource) }

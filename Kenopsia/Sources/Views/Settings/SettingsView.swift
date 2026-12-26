@@ -101,7 +101,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+            .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
         }

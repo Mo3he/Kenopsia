@@ -296,6 +296,46 @@ enum LibrarySection: CaseIterable {
     }
 }
 
+// MARK: - AlphaSections
+/// In a grid every letter starts a new row. With only a few covers per letter that leaves more
+/// holes than covers, so a small library runs on without letters.
+func lettersFillRows<Item>(_ sections: [(letter: String, items: [Item])]) -> Bool {
+    sections.reduce(0) { $0 + $1.items.count } >= sections.count * 4
+}
+
+/// Items by first letter. The letters, or else each letter's first item, are what the
+/// scrubber scrolls to.
+private struct AlphaSections<Item: Identifiable, Cell: View>: View {
+    let sections: [(letter: String, items: [Item])]
+    let showsLetters: Bool
+    @ViewBuilder let cell: (Item) -> Cell
+
+    var body: some View {
+        if showsLetters {
+            ForEach(sections, id: \.letter) { section in
+                Section {
+                    ForEach(section.items) { cell($0) }
+                } header: {
+                    Text(section.letter)
+                        .id(section.letter)
+                        .font(.system(.caption2, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(.primary.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+            }
+        } else {
+            ForEach(sections, id: \.letter) { section in
+                if let first = section.items.first {
+                    cell(first).id(section.letter)
+                    ForEach(section.items.dropFirst()) { cell($0) }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - AlbumListView
 struct AlbumListView: View {
     @EnvironmentObject var library: LibraryViewModel
@@ -311,30 +351,13 @@ struct AlbumListView: View {
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }
 
-    /// The alpha-grouped sections, with each item rendered by `cell`. Shared by
-    /// the grid and list layouts so the sectioning and scrubber anchors stay
-    /// identical between them.
-    @ViewBuilder
+    /// Shared by the grid and the list, so the letters stay the same in both.
     private func sectionedContent<Cell: View>(
         @ViewBuilder cell: @escaping (Album) -> Cell
     ) -> some View {
-        ForEach(sections, id: \.letter) { section in
-            Section {
-                ForEach(section.items) { album in
-                    NavigationLink(destination: AlbumDetailView(album: album)) {
-                        cell(album)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } header: {
-                Text(section.letter)
-                    .id(section.letter)
-                    .font(.system(.caption2, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(.primary.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
+        AlphaSections(sections: sections, showsLetters: layout == .list || lettersFillRows(sections)) { album in
+            NavigationLink(destination: AlbumDetailView(album: album)) { cell(album) }
+                .buttonStyle(.plain)
         }
     }
 
@@ -359,9 +382,10 @@ struct AlbumListView: View {
                             }
                         }
                     }
+                    .padding(.top, 8)
                     .padding(.leading, 20)
                     .padding(.trailing, AlphabetScrubber.clearance)
-                    .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+                    .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .onChange(of: activeLetter) { _, letter in
@@ -373,7 +397,7 @@ struct AlbumListView: View {
             if !letters.isEmpty {
                 AlphabetScrubber(letters: letters, onSelect: { activeLetter = $0 })
                     .padding(.trailing, 4)
-                    .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+                    .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
             }
         }
     }
@@ -542,30 +566,13 @@ struct ArtistListView: View {
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }
 
-    /// The alpha-grouped sections, with each item rendered by `cell`. Shared by
-    /// the grid and list layouts so the sectioning and scrubber anchors stay
-    /// identical between them.
-    @ViewBuilder
+    /// Shared by the grid and the list, so the letters stay the same in both.
     private func sectionedContent<Cell: View>(
         @ViewBuilder cell: @escaping (Artist) -> Cell
     ) -> some View {
-        ForEach(sections, id: \.letter) { section in
-            Section {
-                ForEach(section.items) { artist in
-                    NavigationLink(destination: ArtistDetailView(artist: artist)) {
-                        cell(artist)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } header: {
-                Text(section.letter)
-                    .id(section.letter)
-                    .font(.system(.caption2, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(.primary.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-            }
+        AlphaSections(sections: sections, showsLetters: layout == .list || lettersFillRows(sections)) { artist in
+            NavigationLink(destination: ArtistDetailView(artist: artist)) { cell(artist) }
+                .buttonStyle(.plain)
         }
     }
 
@@ -590,9 +597,10 @@ struct ArtistListView: View {
                             }
                         }
                     }
+                    .padding(.top, 8)
                     .padding(.leading, 20)
                     .padding(.trailing, AlphabetScrubber.clearance)
-                    .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+                    .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .onChange(of: activeLetter) { _, letter in
@@ -604,7 +612,7 @@ struct ArtistListView: View {
             if !letters.isEmpty {
                 AlphabetScrubber(letters: letters, onSelect: { activeLetter = $0 })
                     .padding(.trailing, 4)
-                    .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+                    .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
             }
         }
     }
@@ -762,7 +770,7 @@ struct GenreListView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+                .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
             }
         }
     }
@@ -899,7 +907,7 @@ struct TrackListView: View {
                 .environment(\.defaultMinListRowHeight, 0)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.immediately)
-                .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+                .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
                 .onChange(of: activeLetter) { _, letter in
                     if let letter {
                         withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(letter, anchor: .top) }
@@ -909,7 +917,7 @@ struct TrackListView: View {
             if !letters.isEmpty {
                 AlphabetScrubber(letters: letters, onSelect: { activeLetter = $0 })
                     .padding(.trailing, 4)
-                    .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+                    .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
             }
         }
         .safeAreaInset(edge: .top) { selectBar }
@@ -1000,7 +1008,7 @@ struct TrackListView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+        .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
         .background(.bar)
     }
 
@@ -1122,7 +1130,7 @@ struct RecentlyPlayedView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+                .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
             }
         }
     }
@@ -1190,7 +1198,7 @@ struct PlaylistListView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .sheet(isPresented: $isCreating) {
             SmartPlaylistEditorView()
                 .environmentObject(library)
@@ -1260,7 +1268,7 @@ struct AlbumDetailView: View {
                 .padding(.horizontal, 20)
             }
         }
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .background(Color.kBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1568,7 +1576,7 @@ struct ArtistDetailView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .background(Color.kBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1634,7 +1642,7 @@ struct PlaylistDetailView: View {
                 .padding(.horizontal, 20)
             }
         }
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .background(Color.kBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1786,7 +1794,7 @@ struct FolderBrowserView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+            .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         }
     }
 }
@@ -1827,7 +1835,7 @@ struct FolderDetailView: View {
                 .padding(.horizontal, 20)
             }
         }
-        .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
+        .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
         .background(Color.kBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

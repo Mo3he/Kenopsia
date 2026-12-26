@@ -97,7 +97,7 @@ struct DuplicateFinderView: View {
         // Clear the mini player, which floats above the tab bar whenever
         // something is loaded. Without this the action button is completely
         // hidden behind it.
-        .padding(.bottom, player.state.status != .stopped ? 66 : 0)
+        .padding(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0)
         .background(.regularMaterial)
     }
 
