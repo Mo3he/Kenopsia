@@ -797,13 +797,15 @@ struct TrackListView: View {
         case .dateAdded, .recentlyPlayed: return [("", tracks)]
         }
     }
-    private var letters: [String] { sections.map(\.letter).filter { !$0.isEmpty } }
 
     /// Selected tracks in the list's own order, so "Add to Playlist" appends
     /// them the way the user sees them rather than in set order.
     private var selectedTracks: [Track] { tracks.filter { selection.contains($0.id) } }
 
     var body: some View {
+        // Once per redraw: grouping thousands of songs again for every row is slow.
+        let sections = self.sections
+        let letters = sections.map(\.letter).filter { !$0.isEmpty }
         ZStack(alignment: .trailing) {
             ScrollViewReader { proxy in
                 List {
