@@ -288,3 +288,40 @@ final class QueueOrderTests: XCTestCase {
         XCTAssertNil(queue.nextIndex)
     }
 }
+
+// MARK: - Covers found online
+
+final class AlbumMatchTests: XCTestCase {
+    private func same(_ artist: String, _ album: String, _ foundArtist: String, _ foundAlbum: String) -> Bool {
+        AlbumMatch.isSame(artist: artist, album: album, foundArtist: foundArtist, foundAlbum: foundAlbum)
+    }
+
+    func testRejectsAnotherAlbum() {
+        XCTAssertFalse(same("Sky Letters", "Far Shore", "Boris Christoff", "The Very Best of Boris Christoff"))
+        XCTAssertFalse(same("Paper Kites", "Night Bus", "Night Sky & Dallas Wilde", "Paper Kites"))
+        XCTAssertFalse(same("Air", "Live", "Airbourne", "Live"))
+        XCTAssertFalse(same("", "Greatest Hits", "Queen", "Greatest Hits"))
+    }
+
+    func testAcceptsEditionsAndSpelling() {
+        XCTAssertTrue(same("The Beatles", "Abbey Road", "Beatles", "Abbey Road (Remastered)"))
+        XCTAssertTrue(same("Sigur Ros", "Takk", "Sigur Rós", "Takk..."))
+        XCTAssertTrue(same("Simon and Garfunkel", "Bookends", "Simon & Garfunkel", "Bookends"))
+        XCTAssertTrue(same("Prince", "1999", "Prince & The Revolution", "1999 [Deluxe]"))
+        XCTAssertTrue(same("Peter Gabriel", "(3)", "Peter Gabriel", "(3)"))
+    }
+}
+
+// MARK: - Track order
+
+final class TrackOrderTests: XCTestCase {
+    func testAlbumOrderFollowsDiscAndTrackNumbers() {
+        func track(_ title: String, _ album: String, disc: Int?, number: Int?) -> Track {
+            Track(title: title, artist: "A", albumArtist: "A", album: album, trackNumber: number, discNumber: disc,
+                  source: MusicSourceID(), uri: .localFile(path: "/\(title)"), format: .mp3, durationSeconds: 1)
+        }
+        let tracks = [track("d", "B", disc: nil, number: 1), track("c", "A", disc: 2, number: 1),
+                      track("a", "A", disc: 1, number: 10), track("b", "A", disc: nil, number: 2)]
+        XCTAssertEqual(tracks.sorted(by: .album).map(\.title), ["b", "a", "c", "d"])
+    }
+}

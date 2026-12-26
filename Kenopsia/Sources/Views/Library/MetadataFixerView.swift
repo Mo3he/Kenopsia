@@ -247,7 +247,7 @@ private struct MetadataProblemRow: View {
             Label("Identifying…", systemImage: "waveform.and.magnifyingglass")
                 .font(.caption).foregroundStyle(.secondary)
         case .found(let meta):
-            Text("\(meta.artist ?? "—") · \(meta.album ?? "—")")
+            Text("\(meta.artist ?? "Unknown artist") · \(meta.album ?? "Unknown album")")
                 .font(.caption).foregroundStyle(.green)
         case .applied:
             Text("Applied")

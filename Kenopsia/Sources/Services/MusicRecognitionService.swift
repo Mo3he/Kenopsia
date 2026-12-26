@@ -36,7 +36,7 @@ actor MusicRecognitionService {
 
         var errorDescription: String? {
             switch self {
-            case .noMatch:           return "Track not recognised — try a different section of the file."
+            case .noMatch:           return "Track not recognised. Try a different section of the file."
             case .unsupportedFormat: return "This file type cannot be fingerprinted."
             case .audioReadFailed:   return "Could not read audio from this file."
             }

@@ -114,11 +114,11 @@ struct MiniArtworkView: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Color.white.opacity(0.07)
+                Color.primary.opacity(0.08)
                     .overlay {
                         Image(systemName: "music.note")
                             .font(.system(size: 14))
-                            .foregroundStyle(.white.opacity(0.3))
+                            .foregroundStyle(.primary.opacity(0.35))
                     }
             }
         }

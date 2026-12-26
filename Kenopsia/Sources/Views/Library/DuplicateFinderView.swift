@@ -10,6 +10,7 @@ import SwiftUI
 /// the file on disk, which is why every label here says "Remove from library"
 /// rather than "Delete".
 struct DuplicateFinderView: View {
+    @Environment(\.kAccent) private var accent
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var sources: SourceViewModel
     @EnvironmentObject var player: PlayerViewModel
@@ -59,7 +60,7 @@ struct DuplicateFinderView: View {
             Button("Remove \(totalRedundant) from Library", role: .destructive) { cleanUpAll() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Keeps the highest-quality copy of each song. This removes the others from your library — the files themselves are left alone.")
+            Text("Keeps the highest-quality copy of each song. This removes the others from your library. The files themselves are left alone.")
         }
         .task { await scan() }
     }
@@ -136,8 +137,8 @@ struct DuplicateFinderView: View {
                             .font(.system(size: 9, weight: .bold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.18), in: Capsule())
-                            .foregroundStyle(Color.accentColor)
+                            .background(accent.opacity(0.18), in: Capsule())
+                            .foregroundStyle(accent)
                     }
                 }
                 Text(detailLine(for: track))

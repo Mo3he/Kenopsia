@@ -6,6 +6,7 @@ import PhotosUI
 /// and queues up auto-fetch replacements in one pass.
 /// Manual override: tap any row to pick replacement art yourself.
 struct ArtworkFixerView: View {
+    @Environment(\.kAccent) private var accent
     @EnvironmentObject var library: LibraryViewModel
     @State private var problems: [ArtworkProblem] = []
     @State private var isScanning = false
@@ -77,7 +78,7 @@ struct ArtworkFixerView: View {
                 Button("Auto-Fix") {
                     Task { await autoFix(id: problem.id) }
                 }
-                .tint(Color.accentColor)
+                .tint(accent)
                 .disabled(isFixingAll)
             }
         }
@@ -262,6 +263,7 @@ struct ArtworkProblem: Identifiable {
 
 // MARK: - ArtworkProblemRow
 struct ArtworkProblemRow: View {
+    @Environment(\.kAccent) private var accent
     let problem: ArtworkProblem
     let onTap: (Album) -> Void
 
@@ -304,7 +306,7 @@ struct ArtworkProblemRow: View {
             Label("Applied", systemImage: "checkmark.circle.fill")
                 .font(.caption2).foregroundStyle(.green)
         case .notFound:
-            Label("No artwork found online — try Photos", systemImage: "questionmark.circle")
+            Label("No artwork found online. Try Photos", systemImage: "questionmark.circle")
                 .font(.caption2).foregroundStyle(.orange)
         case .error(let msg):
             Text(msg).font(.caption2).foregroundStyle(.red).lineLimit(2)
@@ -323,7 +325,7 @@ struct ArtworkProblemRow: View {
                 onTap(problem.album)
             } label: {
                 Image(systemName: "photo.badge.plus")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(accent)
             }
             .buttonStyle(.plain)
         }
@@ -334,7 +336,7 @@ struct ArtworkProblemRow: View {
         case .missing:
             return "No artwork"
         case .lowResolution(let w, let h):
-            return "\(w)×\(h)px — below 500px minimum"
+            return "\(w)×\(h)px, below the 500px minimum"
         }
     }
 }

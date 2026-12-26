@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - QueueView
 /// Editable now-playing queue. Supports reorder and swipe-to-remove.
 struct QueueView: View {
+    @Environment(\.kAccent) private var accent
     @EnvironmentObject var player: PlayerViewModel
 
     var body: some View {
@@ -15,7 +16,7 @@ struct QueueView: View {
                         index: i
                     )
                     .listRowBackground(i == player.queue.currentIndex
-                        ? Color.accentColor.opacity(0.18)
+                        ? accent.opacity(0.18)
                         : Color.clear)
                     .onTapGesture {
                         player.skipTo(index: i)
@@ -47,6 +48,7 @@ struct QueueView: View {
 }
 
 struct QueueRowView: View {
+    @Environment(\.kAccent) private var accent
     let track: Track
     let isCurrent: Bool
     let index: Int
@@ -57,7 +59,7 @@ struct QueueRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                     .font(.subheadline.weight(isCurrent ? .bold : .regular))
-                    .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                    .foregroundStyle(isCurrent ? accent : Color.primary)
                     .lineLimit(1)
                 Text(track.artist)
                     .font(.caption)
@@ -67,7 +69,7 @@ struct QueueRowView: View {
             Spacer()
             if isCurrent {
                 Image(systemName: "waveform")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(accent)
                     .symbolEffect(.variableColor.iterative, isActive: true)
             }
             Text(formatDuration(track.durationSeconds))

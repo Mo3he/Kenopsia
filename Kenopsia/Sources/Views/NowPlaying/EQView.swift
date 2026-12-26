@@ -3,6 +3,7 @@ import SwiftUI
 // MARK: - EQView
 /// 10-band parametric equaliser. Per-band gain sliders + preset picker.
 struct EQView: View {
+    @Environment(\.kAccent) private var accent
     @EnvironmentObject var player: PlayerViewModel
     @State private var presets: [EQPreset] = [.flat]
     @State private var showingPresetSave = false
@@ -17,7 +18,7 @@ struct EQView: View {
                         ForEach(presets) { preset in
                             Button(preset.name) { player.apply(eqPreset: preset) }
                                 .buttonStyle(.bordered)
-                                .tint(player.eqPreset.id == preset.id ? Color.accentColor : Color.secondary)
+                                .tint(player.eqPreset.id == preset.id ? accent : Color.secondary)
                         }
                     }
                     .padding(.horizontal)
@@ -53,7 +54,9 @@ struct EQView: View {
                 }
             }
         }
+        .tint(accent)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Color.kBackground)
         .onAppear {
             presets = EQPresetStore.shared.presets
         }

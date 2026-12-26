@@ -675,6 +675,8 @@ struct TransportControls: View {
                                 : player.queue.repeatMode == .all ? "All" : "Off")
         }
         .font(.title2)
+        // The round button has a fixed size; larger icons would crowd it.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 }
 

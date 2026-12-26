@@ -145,7 +145,7 @@ actor Scrobbler {
     // MARK: - Last.fm auth
     func getMobileSession(username: String, password: String) async throws -> String {
         guard !Config.lastFmAPIKey.isEmpty else {
-            throw ScrobblerError.lastFmError(code: 0, message: "No API key configured — enter one in Settings")
+            throw ScrobblerError.lastFmError(code: 0, message: "No API key yet. Enter one in Settings.")
         }
         var params: [String: String] = [
             "method":   "auth.getMobileSession",

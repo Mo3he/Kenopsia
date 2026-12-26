@@ -13,21 +13,24 @@ struct OnboardingView: View {
         OnboardingPage(
             icon: "music.note.house.fill",
             title: "Your music.\nEvery source.",
-            body: "Kenopsia plays from your iPhone, NAS drives, Subsonic servers, web radio, and cloud storage — all in one queue."
+            body: "Kenopsia plays from your iPhone, NAS drives, Subsonic servers, web radio and cloud storage, all in one queue."
         ),
         OnboardingPage(
             icon: "waveform",
             title: "Zero compromise\naudio.",
-            body: "FLAC, ALAC, WAV, MP3, AAC — every format, true gapless playback, and a 10-band parametric EQ."
+            body: "FLAC, ALAC, WAV, MP3 and AAC, with gapless playback and a 10-band EQ."
         ),
         OnboardingPage(
             icon: "lock.fill",
             title: "No subscription.\nNo lock-in.",
-            body: "One-time purchase. Your music stays on your hardware. No account required — ever."
+            body: "Your music stays on your own devices and servers. Kenopsia never asks you to make an account."
         )
     ]
 
     private var isLastPage: Bool { page == pages.count - 1 }
+
+    @AppStorage("accentColorHex") private var accentColorHex = "00D9E6"
+    private var accentColor: Color { (Color(hex: accentColorHex) ?? .kCyan).readableAccent }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,8 +39,18 @@ struct OnboardingView: View {
                     OnboardingPageView(page: pages[i]).tag(i)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
+            .tabViewStyle(.page(indexDisplayMode: .never))
+
+            // Own dots: the system ones are white and vanish on a light background.
+            HStack(spacing: 8) {
+                ForEach(pages.indices, id: \.self) { i in
+                    Circle()
+                        .fill(i == page ? accentColor : Color.primary.opacity(0.2))
+                        .frame(width: 8, height: 8)
+                }
+            }
+            .padding(.bottom, 24)
+            .accessibilityHidden(true)
 
             // CTA
             VStack(spacing: 12) {
@@ -63,20 +76,13 @@ struct OnboardingView: View {
             }
             .padding(.bottom, 40)
         }
+        .environment(\.kAccent, accentColor)
+        .tint(accentColor)
         .interactiveDismissDisabled()
         .sheet(isPresented: $showingAddSource, onDismiss: { dismiss() }) {
-            NavigationStack {
-                SourcesView()
-                    .environmentObject(sources)
-                    .environmentObject(player)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") {
-                                showingAddSource = false
-                            }
-                        }
-                    }
-            }
+            // Straight to choosing a source; the list itself is one tap away in its tab.
+            AddSourceView()
+                .environmentObject(sources)
         }
     }
 }
@@ -88,13 +94,14 @@ struct OnboardingPage {
 }
 
 struct OnboardingPageView: View {
+    @Environment(\.kAccent) private var accent
     let page: OnboardingPage
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
             Image(systemName: page.icon)
                 .font(.system(size: 80))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(accent)
             Text(page.title)
                 .font(.largeTitle.bold())
                 .multilineTextAlignment(.center)

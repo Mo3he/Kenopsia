@@ -239,10 +239,10 @@ struct TagEditorView: View {
                     .joined(separator: " – ")
                 if filled.isEmpty {
                     identifyMessage = identifiedAs.isEmpty
-                        ? "Identified — no new fields to fill."
+                        ? "Identified. No new fields to fill."
                         : "Identified as \(identifiedAs). All fields already match."
                 } else {
-                    let prefix = identifiedAs.isEmpty ? "" : "\(identifiedAs) — "
+                    let prefix = identifiedAs.isEmpty ? "" : "\(identifiedAs): "
                     identifyMessage = "\(prefix)filled \(filled.joined(separator: ", "))."
                 }
             } catch {

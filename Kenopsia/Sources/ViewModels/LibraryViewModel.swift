@@ -192,12 +192,17 @@ enum LibrarySortOrder: String, CaseIterable {
     }
 }
 
-private extension [Track] {
+private extension Track {
+    /// Place on the album, disc first.
+    var position: Int { (discNumber ?? 1) * 10_000 + (trackNumber ?? 0) }
+}
+
+extension [Track] {
     func sorted(by order: LibrarySortOrder) -> [Track] {
         switch order {
-        case .title:          sorted { $0.title < $1.title }
-        case .artist:         sorted { $0.artist < $1.artist }
-        case .album:          sorted { $0.album < $1.album }
+        case .title:          sorted { ($0.title, $0.artist) < ($1.title, $1.artist) }
+        case .artist:         sorted { ($0.artist, $0.album, $0.position, $0.title) < ($1.artist, $1.album, $1.position, $1.title) }
+        case .album:          sorted { ($0.album, $0.albumArtist, $0.position, $0.title) < ($1.album, $1.albumArtist, $1.position, $1.title) }
         case .dateAdded:      sorted { $0.dateAdded > $1.dateAdded }
         case .recentlyPlayed: sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
         }

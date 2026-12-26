@@ -37,7 +37,7 @@ struct ContentView: View {
         }
     }
 
-    private var accentColor: Color { Color(hex: accentColorHex) ?? .kCyan }
+    private var accentColor: Color { (Color(hex: accentColorHex) ?? .kCyan).readableAccent }
 
     private var preferredScheme: ColorScheme? {
         switch appearanceMode {
@@ -59,7 +59,8 @@ struct ContentView: View {
             macLayout
             #endif
         }
-        .environment(\..kAccent, accentColor)
+        .environment(\.kAccent, accentColor)
+        .environment(\.kAccentFill, Color(hex: accentColorHex) ?? .kCyan)
         .preferredColorScheme(preferredScheme)
         .sheet(isPresented: $player.showingNowPlaying) {
             NowPlayingView()

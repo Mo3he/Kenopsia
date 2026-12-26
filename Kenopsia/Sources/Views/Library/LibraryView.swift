@@ -3,6 +3,7 @@ import PhotosUI
 
 // MARK: - LibraryView
 struct LibraryView: View {
+    @Environment(\.kAccentFill) private var accentFill
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
     @EnvironmentObject var sources: SourceViewModel
@@ -60,7 +61,7 @@ struct LibraryView: View {
                 Button {
                     layoutRaw = layout.toggled.rawValue
                 } label: {
-                    Image(systemName: layout.icon)
+                    Image(systemName: layout.toggled.icon)
                         .font(.system(size: 15))
                 }
                 .accessibilityLabel(layout.switchLabel)
@@ -75,13 +76,7 @@ struct LibraryView: View {
 
     private var statsBar: some View {
         HStack(spacing: 6) {
-            Text("\(library.artists.count) ARTISTS")
-            Text("·").foregroundStyle(.primary.opacity(0.2))
-            Text("\(library.albums.count) ALBUMS")
-            Text("·").foregroundStyle(.primary.opacity(0.2))
-            Text("\(library.tracks.count) TRACKS")
-            Text("·").foregroundStyle(.primary.opacity(0.2))
-            Text(String(format: "%.1f HRS", totalHours))
+            Text("\(library.artists.count) ARTISTS · \(library.albums.count) ALBUMS · \(library.tracks.count) TRACKS · \(String(format: "%.1f HRS", totalHours))")
             Spacer()
             if section == .tracks {
                 Menu {
@@ -101,15 +96,17 @@ struct LibraryView: View {
                         Image(systemName: "arrow.up.arrow.down")
                         Text(library.sortOrder.displayName.uppercased())
                     }
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .tracking(1.0)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
                 }
             }
         }
-        .font(.system(size: 9, weight: .semibold))
+        .font(.system(.caption2, weight: .semibold))
         .tracking(1.0)
-        .foregroundStyle(.primary.opacity(0.4))
+        .foregroundStyle(.primary.opacity(0.6))
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.bottom, 10)
@@ -134,11 +131,11 @@ struct LibraryView: View {
             withAnimation(.easeInOut(duration: 0.18)) { library.selectedSourceID = id }
         } label: {
             Text(label)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(.caption2, weight: .bold))
                 .tracking(1.5)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(isSelected ? accent : Color.primary.opacity(0.07))
+                .background(isSelected ? accentFill : Color.primary.opacity(0.07))
                 .foregroundStyle(isSelected ? Color.black : Color.primary.opacity(0.55))
                 .clipShape(Capsule())
         }
@@ -153,11 +150,11 @@ struct LibraryView: View {
                         withAnimation(.easeInOut(duration: 0.18)) { section = s }
                     } label: {
                         Text(s.label)
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(.caption2, weight: .bold))
                             .tracking(1.5)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 7)
-                            .background(section == s ? accent : Color.primary.opacity(0.07))
+                            .background(section == s ? accentFill : Color.primary.opacity(0.07))
                             .foregroundStyle(section == s ? Color.black : Color.primary.opacity(0.55))
                             .clipShape(Capsule())
                     }
@@ -174,7 +171,7 @@ struct LibraryView: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 13))
-                    .foregroundStyle(.primary.opacity(0.35))
+                    .foregroundStyle(.primary.opacity(0.6))
                 TextField("Search...", text: $library.filterText)
                     .font(.system(size: 14))
                     .foregroundStyle(.primary)
@@ -185,7 +182,7 @@ struct LibraryView: View {
                     Button { library.filterText = "" } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle(.primary.opacity(0.4))
+                            .foregroundStyle(.primary.opacity(0.6))
                     }
                     .buttonStyle(.plain)
                 }
@@ -219,7 +216,7 @@ struct LibraryView: View {
             switch section {
             case .albums:    AlbumListView()
             case .artists:   ArtistListView()
-            case .tracks:    TrackListView(tracks: library.tracks)
+            case .tracks:    TrackListView(tracks: library.tracks, order: library.sortOrder)
             case .genres:    GenreListView()
             case .playlists: PlaylistListView()
             case .folders:   FolderBrowserView()
@@ -239,15 +236,15 @@ struct LibraryView: View {
                 .foregroundStyle(.primary.opacity(0.6))
             Text("Add a music source to get started")
                 .font(.subheadline)
-                .foregroundStyle(.primary.opacity(0.35))
+                .foregroundStyle(.primary.opacity(0.6))
             NavigationLink(destination: SourcesView()) {
                 Text("ADD SOURCE")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(2)
                     .foregroundStyle(.black)
                     .padding(.horizontal, 28)
                     .padding(.vertical, 13)
-                    .background(accent)
+                    .background(accentFill)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             .padding(.top, 4)
@@ -309,7 +306,7 @@ struct AlbumListView: View {
         alphaGroup(library.filteredAlbums, key: \.title)
     }
     private var letters: [String] { sections.map(\.letter) }
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
 
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }
@@ -332,9 +329,9 @@ struct AlbumListView: View {
             } header: {
                 Text(section.letter)
                     .id(section.letter)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
-                    .foregroundStyle(.primary.opacity(0.35))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
             }
@@ -362,7 +359,8 @@ struct AlbumListView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.leading, 20)
+                    .padding(.trailing, AlphabetScrubber.clearance)
                     .padding(.bottom, player.state.status != .stopped ? 66 : 0)
                 }
                 .scrollDismissesKeyboard(.immediately)
@@ -414,9 +412,9 @@ struct AlbumGridCell: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(album.artist.uppercased())
-                    .font(.system(size: 8, weight: .medium))
+                    .font(.system(.caption2, weight: .medium))
                     .tracking(0.8)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
             }
         }
@@ -487,18 +485,18 @@ struct AlbumRowView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(album.artist.uppercased())
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(.caption2, weight: .medium))
                     .tracking(0.8)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let year = album.year {
                 Text(String(year))
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .tracking(0.5)
-                    .foregroundStyle(.primary.opacity(0.45))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .overlay(
@@ -539,7 +537,7 @@ struct ArtistListView: View {
         alphaGroup(library.filteredArtists, key: \.name)
     }
     private var letters: [String] { sections.map(\.letter) }
-    private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+    private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
 
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }
@@ -562,9 +560,9 @@ struct ArtistListView: View {
             } header: {
                 Text(section.letter)
                     .id(section.letter)
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
-                    .foregroundStyle(.primary.opacity(0.35))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
             }
@@ -592,7 +590,8 @@ struct ArtistListView: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.leading, 20)
+                    .padding(.trailing, AlphabetScrubber.clearance)
                     .padding(.bottom, player.state.status != .stopped ? 66 : 0)
                 }
                 .scrollDismissesKeyboard(.immediately)
@@ -646,9 +645,9 @@ struct ArtistGridCell: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text("\(artist.albumIDs.count) ALBUM\(artist.albumIDs.count == 1 ? "" : "S")")
-                    .font(.system(size: 8, weight: .medium))
+                    .font(.system(.caption2, weight: .medium))
                     .tracking(0.8)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
             }
         }
         .onAppear { loadArtwork() }
@@ -702,9 +701,9 @@ struct ArtistRowView: View {
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
                 Text("\(artist.albumIDs.count) ALBUM\(artist.albumIDs.count == 1 ? "" : "S")")
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(.caption2, weight: .medium))
                     .tracking(0.8)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
             }
         }
         .padding(.vertical, 5)
@@ -744,7 +743,7 @@ struct GenreListView: View {
             } else {
                 List {
                     ForEach(genres) { genre in
-                        NavigationLink(destination: TrackListView(tracks: genre.tracks)
+                        NavigationLink(destination: TrackListView(tracks: genre.tracks.sorted { $0.title < $1.title })
                             .navigationTitle(genre.name)
                             .navigationBarTitleDisplayMode(.inline)) {
                             HStack {
@@ -771,7 +770,10 @@ struct GenreListView: View {
 
 // MARK: - TrackListView (reusable)
 struct TrackListView: View {
+    @Environment(\.kAccent) private var accent
     let tracks: [Track]
+    /// What `tracks` is sorted by, so the letters match what's on screen.
+    var order: LibrarySortOrder = .title
     @EnvironmentObject var player: PlayerViewModel
     @EnvironmentObject var library: LibraryViewModel
     @State private var editingTrack: Track?
@@ -781,9 +783,15 @@ struct TrackListView: View {
     @State private var confirmingRemoval = false
 
     private var sections: [(letter: String, items: [Track])] {
-        alphaGroup(tracks, key: \.title)
+        switch order {
+        case .title:  return alphaGroup(tracks, key: \.title)
+        case .artist: return alphaGroup(tracks, key: \.artist)
+        case .album:  return alphaGroup(tracks, key: \.album)
+        // Sorted by date: letters would only shuffle the list.
+        case .dateAdded, .recentlyPlayed: return [("", tracks)]
+        }
     }
-    private var letters: [String] { sections.map(\.letter) }
+    private var letters: [String] { sections.map(\.letter).filter { !$0.isEmpty } }
 
     /// Selected tracks in the list's own order, so "Add to Playlist" appends
     /// them the way the user sees them rather than in set order.
@@ -795,22 +803,24 @@ struct TrackListView: View {
                 List {
                     ForEach(sections, id: \.letter) { section in
                         Section {
+                            if !section.letter.isEmpty {
                             Text(section.letter)
                                 .id(section.letter)
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(.caption2, weight: .bold))
                                 .tracking(1.5)
-                                .foregroundStyle(.primary.opacity(0.35))
+                                .foregroundStyle(.primary.opacity(0.6))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
                                 .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 2, trailing: 20))
+                            }
                             ForEach(section.items) { track in
                                 HStack(spacing: 10) {
                                     if isSelecting {
                                         Image(systemName: selection.contains(track.id)
                                               ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(selection.contains(track.id)
-                                                             ? Color.accentColor : Color.primary.opacity(0.3))
+                                                             ? accent : Color.primary.opacity(0.3))
                                             .font(.system(size: 20))
                                             .transition(.opacity)
                                     }
@@ -821,9 +831,13 @@ struct TrackListView: View {
                                         if isSelecting {
                                             toggle(track)
                                         } else {
-                                            player.play(tracks: tracks, startAt: tracks.firstIndex(of: track) ?? 0)
+                                            // Play in the order shown.
+                                            let shown = sections.flatMap(\.items)
+                                            player.play(tracks: shown, startAt: shown.firstIndex(of: track) ?? 0)
                                         }
                                     }
+                                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4,
+                                                              trailing: letters.isEmpty ? 20 : AlphabetScrubber.clearance))
                                     // Swipes would fight the selection tap target,
                                     // so they stand down while selecting.
                                     .swipeActions(edge: .trailing) {
@@ -881,6 +895,8 @@ struct TrackListView: View {
                     }
                 }
                 .listStyle(.plain)
+                .listSectionSpacing(0)
+                .environment(\.defaultMinListRowHeight, 0)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.immediately)
                 .contentMargins(.bottom, player.state.status != .stopped ? 66 : 0, for: .scrollContent)
@@ -1009,6 +1025,7 @@ struct TrackListView: View {
 
 struct TrackRowView: View {
     let track: Track
+    @Environment(\.kAccent) private var accent
     var body: some View {
         HStack(spacing: 12) {
             MiniArtworkView(cacheKey: track.artworkCacheKey
@@ -1019,29 +1036,29 @@ struct TrackRowView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(track.artist.uppercased())
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(.caption2, weight: .medium))
                     .tracking(0.8)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
                     .lineLimit(1)
             }
             Spacer()
             HStack(spacing: 6) {
                 Text(track.format.displayName)
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(0.5)
-                    .foregroundStyle(track.isLossless ? Color.kCyan : Color.primary.opacity(0.35))
+                    .foregroundStyle(track.isLossless ? accent : Color.primary.opacity(0.6))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3)
                     .overlay(
                         RoundedRectangle(cornerRadius: 3)
                             .stroke(
-                                track.isLossless ? Color.kCyan.opacity(0.5) : Color.primary.opacity(0.18),
+                                track.isLossless ? accent.opacity(0.5) : Color.primary.opacity(0.18),
                                 lineWidth: 0.75
                             )
                     )
                 Text(formatDuration(track.durationSeconds))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.primary.opacity(0.3))
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.6))
             }
         }
         .padding(.vertical, 4)
@@ -1067,7 +1084,7 @@ struct RecentlyPlayedView: View {
                         .foregroundStyle(.primary.opacity(0.15))
                     Text("No plays recorded yet")
                         .font(.subheadline)
-                        .foregroundStyle(.primary.opacity(0.4))
+                        .foregroundStyle(.primary.opacity(0.6))
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -1093,7 +1110,7 @@ struct RecentlyPlayedView: View {
                                 Spacer()
                                 Text(event.playedAt, style: .relative)
                                     .font(.system(size: 10))
-                                    .foregroundStyle(.primary.opacity(0.3))
+                                    .foregroundStyle(.primary.opacity(0.6))
                             }
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
@@ -1129,11 +1146,11 @@ struct PlaylistListView: View {
                         .overlay {
                             Image(systemName: "plus")
                                 .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(Color.kCyan)
+                                .foregroundStyle(Color.kCyan.readableAccent)
                         }
                     Text("New Playlist")
                         .font(.subheadline.bold())
-                        .foregroundStyle(Color.kCyan)
+                        .foregroundStyle(Color.kCyan.readableAccent)
                 }
                 .padding(.vertical, 5)
             }
@@ -1150,16 +1167,16 @@ struct PlaylistListView: View {
                             .overlay {
                                 Image(systemName: playlist.kind == .smart ? "sparkles" : "music.note.list")
                                     .font(.system(size: 18))
-                                    .foregroundStyle(Color.kCyan)
+                                    .foregroundStyle(Color.kCyan.readableAccent)
                             }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(playlist.name)
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
                             Text(playlist.kind == .smart ? "SMART" : "\(playlist.trackIDs.count) TRACKS")
-                                .font(.system(size: 9, weight: .medium))
+                                .font(.system(.caption2, weight: .medium))
                                 .tracking(0.8)
-                                .foregroundStyle(.primary.opacity(0.4))
+                                .foregroundStyle(.primary.opacity(0.6))
                         }
                     }
                     .padding(.vertical, 5)
@@ -1183,6 +1200,7 @@ struct PlaylistListView: View {
 
 // MARK: - AlbumDetailView
 struct AlbumDetailView: View {
+    @Environment(\.kAccentFill) private var accentFill
     let album: Album
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
@@ -1248,7 +1266,7 @@ struct AlbumDetailView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(album.title.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(.primary)
             }
@@ -1357,7 +1375,7 @@ struct AlbumDetailView: View {
         identifyStatus = "Fetching artwork…"
         let success = await ArtworkApplier.fetchAndApply(album: album, library: library)
         identifyProgress = 1
-        identifyStatus = success ? "Artwork updated." : "No artwork found online — try Edit Album → Choose Artwork."
+        identifyStatus = success ? "Artwork updated." : "No artwork found online. Try Edit Album, then Choose Artwork."
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         isIdentifying = false
         loadArtwork()
@@ -1390,27 +1408,27 @@ struct AlbumDetailView: View {
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
                 Text(album.artist.uppercased())
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(.caption2, weight: .semibold))
                     .tracking(1.5)
-                    .foregroundStyle(.primary.opacity(0.4))
+                    .foregroundStyle(.primary.opacity(0.6))
 
                 HStack(spacing: 6) {
                     if let year = album.year {
                         MetaChip(text: String(year))
                     }
-                    MetaChip(text: "\(tracks.count) TRACKS")
+                    MetaChip(text: "\(tracks.count) TRACK\(tracks.count == 1 ? "" : "S")")
                     MetaChip(text: totalDuration)
                 }
 
                 HStack(spacing: 12) {
                     Button { player.play(tracks: tracks) } label: {
                         Text("PLAY")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(.caption2, weight: .bold))
                             .tracking(2.5)
                             .foregroundStyle(.black)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 13)
-                            .background(accent)
+                            .background(accentFill)
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
                     Button {
@@ -1418,7 +1436,7 @@ struct AlbumDetailView: View {
                         player.play(tracks: shuffled)
                     } label: {
                         Text("SHUFFLE")
-                            .font(.system(size: 11, weight: .bold))
+                            .font(.system(.caption2, weight: .bold))
                             .tracking(2.5)
                             .foregroundStyle(accent)
                             .frame(maxWidth: .infinity)
@@ -1454,9 +1472,9 @@ struct MetaChip: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .semibold))
+            .font(.system(.caption2, weight: .semibold))
             .tracking(0.5)
-            .foregroundStyle(.primary.opacity(0.45))
+            .foregroundStyle(.primary.opacity(0.6))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .overlay(
@@ -1491,9 +1509,9 @@ struct DetailTrackRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             } else {
                 Text(String(format: "%02d", index))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.primary.opacity(0.2))
-                    .frame(width: 24, alignment: .trailing)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.primary.opacity(0.5))
+                    .frame(minWidth: 24, alignment: .trailing)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
@@ -1502,15 +1520,15 @@ struct DetailTrackRow: View {
                     .lineLimit(1)
                 if !track.artist.isEmpty && track.artist != track.albumArtist {
                     Text(track.artist.uppercased())
-                        .font(.system(size: 9, weight: .medium))
+                        .font(.system(.caption2, weight: .medium))
                         .tracking(0.8)
-                        .foregroundStyle(.primary.opacity(0.4))
+                        .foregroundStyle(.primary.opacity(0.6))
                 }
             }
             Spacer()
             Text(formatDuration(track.durationSeconds))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.primary.opacity(0.3))
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(.primary.opacity(0.6))
         }
         .padding(.vertical, 11)
         .overlay(alignment: .bottom) {
@@ -1556,7 +1574,7 @@ struct ArtistDetailView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(artist.name.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(.primary)
             }
@@ -1568,6 +1586,7 @@ struct ArtistDetailView: View {
 
 // MARK: - PlaylistDetailView
 struct PlaylistDetailView: View {
+    @Environment(\.kAccentFill) private var accentFill
     let playlist: Playlist
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
@@ -1621,7 +1640,7 @@ struct PlaylistDetailView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(playlist.name.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(.primary)
             }
@@ -1656,19 +1675,19 @@ struct PlaylistDetailView: View {
                 .foregroundStyle(.primary)
 
             HStack(spacing: 6) {
-                MetaChip(text: "\(tracks.count) TRACKS")
+                MetaChip(text: "\(tracks.count) TRACK\(tracks.count == 1 ? "" : "S")")
                 MetaChip(text: totalDuration)
             }
 
             HStack(spacing: 12) {
                 Button { player.play(tracks: tracks) } label: {
                     Label("PLAY", systemImage: "play.fill")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(.caption2, weight: .bold))
                         .tracking(2)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(accent)
+                        .background(accentFill)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 Button {
@@ -1676,7 +1695,7 @@ struct PlaylistDetailView: View {
                     player.play(tracks: shuffled)
                 } label: {
                     Label("SHUFFLE", systemImage: "shuffle")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(.caption2, weight: .bold))
                         .tracking(2)
                         .foregroundStyle(accent)
                         .frame(maxWidth: .infinity)
@@ -1734,7 +1753,7 @@ struct FolderBrowserView: View {
                 Text("No local folders")
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(1)
-                    .foregroundStyle(.primary.opacity(0.3))
+                    .foregroundStyle(.primary.opacity(0.6))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -1744,7 +1763,7 @@ struct FolderBrowserView: View {
                         HStack(spacing: 14) {
                             Image(systemName: "folder.fill")
                                 .font(.system(size: 20))
-                                .foregroundStyle(Color.kCyan.opacity(0.8))
+                                .foregroundStyle(Color.kCyan.readableAccent)
                                 .frame(width: 32)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(folder.name)
@@ -1752,9 +1771,9 @@ struct FolderBrowserView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text("\(folder.tracks.count) TRACK\(folder.tracks.count == 1 ? "" : "S")")
-                                    .font(.system(size: 9, weight: .medium))
+                                    .font(.system(.caption2, weight: .medium))
                                     .tracking(0.5)
-                                    .foregroundStyle(.primary.opacity(0.4))
+                                    .foregroundStyle(.primary.opacity(0.6))
                             }
                             Spacer()
                         }
@@ -1774,6 +1793,7 @@ struct FolderBrowserView: View {
 
 // MARK: - FolderDetailView
 struct FolderDetailView: View {
+    @Environment(\.kAccentFill) private var accentFill
     let name: String
     let tracks: [Track]
     @EnvironmentObject var player: PlayerViewModel
@@ -1788,12 +1808,12 @@ struct FolderDetailView: View {
             LazyVStack(spacing: 0) {
                 Button { player.play(tracks: sortedTracks) } label: {
                     Text("PLAY ALL")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(.caption2, weight: .bold))
                         .tracking(2.5)
                         .foregroundStyle(.black)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 13)
-                        .background(accent)
+                        .background(accentFill)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
                 .padding(.horizontal, 20)
@@ -1813,7 +1833,7 @@ struct FolderDetailView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Text(name.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(.primary)
             }
@@ -1829,12 +1849,15 @@ struct AlphabetScrubber: View {
     let onSelect: (String) -> Void
     @State private var lastLetter = ""
 
+    /// Space lists leave on the right so the strip never covers their content.
+    static let clearance: CGFloat = 32
+
     var body: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
                 ForEach(letters, id: \.self) { letter in
                     Text(letter)
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(.caption2, weight: .semibold))
                         .foregroundStyle(Color.primary.opacity(0.6))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
