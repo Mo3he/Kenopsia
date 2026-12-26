@@ -30,7 +30,7 @@ All app data (library, play counts, EQ settings, offline cache) is stored locall
 
 ## Keychain
 
-Credentials you enter (Subsonic passwords, cloud OAuth tokens, scrobbling tokens) are stored in the iOS Keychain on your device only.
+Credentials you enter (music server passwords, cloud OAuth tokens, scrobbling tokens) are stored in the iOS Keychain on your device only.
 
 ## App Store Privacy
 

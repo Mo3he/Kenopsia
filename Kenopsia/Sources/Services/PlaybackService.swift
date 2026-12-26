@@ -890,6 +890,7 @@ final class PlaybackService: ObservableObject {
         state.nowPlayingArtist = track.artist
         state.nowPlayingAlbum = track.album
         state.nowPlayingArtworkCacheKey = track.artworkCacheKey
+            ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
         updateNowPlayingInfo(track: track)
         startPositionTimer()
 
@@ -1061,6 +1062,7 @@ final class PlaybackService: ObservableObject {
             state.nowPlayingArtist = track.artist
             state.nowPlayingAlbum = track.album
             state.nowPlayingArtworkCacheKey = track.artworkCacheKey
+                ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
             updateNowPlayingInfo(track: track)
             startPositionTimer()
             loadLyrics(for: track)
@@ -1239,6 +1241,7 @@ final class PlaybackService: ObservableObject {
         new.nowPlayingArtist = track.artist
         new.nowPlayingAlbum = track.album
         new.nowPlayingArtworkCacheKey = track.artworkCacheKey
+            ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
         state = new
     }
 

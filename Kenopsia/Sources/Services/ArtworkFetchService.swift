@@ -56,11 +56,11 @@ actor ArtworkFetchService {
             // Fall through to online lookup if the direct URL fetch failed.
         }
 
-        // Subsonic servers have their own cover for the album ("subsonic_<source>_<id>").
+        // Music servers have their own cover for the album ("subsonic_<source>_<id>").
         // An online search by name can find a different album.
         let subsonicPrefix = "subsonic_\(track.source.rawValue)_"
         if key.hasPrefix(subsonicPrefix),
-           let adapter = await SourceResolver.shared.adapter(for: track.source) as? SubsonicSourceAdapter,
+           let adapter = await SourceResolver.shared.adapter(for: track.source) as? any MusicServerAdapter,
            let data = await adapter.coverArt(id: String(key.dropFirst(subsonicPrefix.count))) {
             cache.store(imageData: data, forKey: key)
             return key

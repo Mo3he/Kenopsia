@@ -113,11 +113,12 @@ enum DuplicateFinder {
 struct DuplicateGroup: Identifiable, Equatable {
     let id: String
     /// Sorted best-quality-first, so `tracks[0]` is the suggested keeper.
-    var tracks: [Track]
+    let tracks: [Track]
 
     init(id: String, tracks: [Track]) {
         self.id = id
         self.tracks = tracks.sorted(by: DuplicateGroup.isHigherQuality)
+        extraCopies = Self.extraCopies(in: self.tracks)
     }
 
     var title: String { tracks.first?.title ?? "" }
@@ -126,9 +127,34 @@ struct DuplicateGroup: Identifiable, Equatable {
     /// The copy worth keeping: lossless beats lossy, then higher bitrate, then
     /// larger file. Only a suggestion — the user chooses.
     var suggestedKeeper: Track? { tracks.first }
-    var redundantCopies: [Track] { Array(tracks.dropFirst()) }
+    var redundantCopies: [Track] { extraCopies.map(\.copy) }
 
-    /// Bytes reclaimed by removing everything but the keeper. Tracks with an
+    /// Copies that can go without leaving a hole anywhere, and the song that stays for each.
+    /// The same song on another album is not one: that album would lose it. A copy without
+    /// an album is.
+    let extraCopies: [(copy: Track, keeper: Track)]
+
+    private static func extraCopies(in sorted: [Track]) -> [(copy: Track, keeper: Track)] {
+        var best: [String: Track] = [:]
+        for track in sorted where best[album(of: track)] == nil { best[album(of: track)] = track }
+        let fallback = sorted.first { !album(of: $0).isEmpty }
+        return sorted.compactMap { track in
+            let album = album(of: track)
+            guard let keeper = album.isEmpty ? fallback ?? best[album] : best[album], keeper.id != track.id else { return nil }
+            return (track, keeper)
+        }
+    }
+
+    private static func album(of track: Track) -> String {
+        // Navidrome's name for no album.
+        track.album == "[Unknown Album]" ? "" : DuplicateFinder.normalize(track.album)
+    }
+
+    static func == (one: DuplicateGroup, other: DuplicateGroup) -> Bool {
+        one.id == other.id && one.tracks == other.tracks
+    }
+
+    /// Bytes reclaimed by removing the extra copies. Tracks with an
     /// unknown file size contribute nothing rather than a guess.
     var reclaimableBytes: Int {
         redundantCopies.reduce(0) { $0 + ($1.fileSizeBytes ?? 0) }

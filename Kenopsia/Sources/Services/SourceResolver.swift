@@ -53,7 +53,7 @@ actor SourceResolver {
             return streamURL
 
         case .subsonicID(let serverID, let trackID):
-            guard let adapter = adapters[MusicSourceID(serverID)] as? SubsonicSourceAdapter else {
+            guard let adapter = adapters[MusicSourceID(serverID)] as? any MusicServerAdapter else {
                 throw SourceError.adapterNotFound
             }
             return try await adapter.streamURL(for: trackID, maxBitrate: original ? nil : MobileData.maxBitrateNow)
@@ -74,10 +74,10 @@ actor SourceResolver {
         }
     }
 
-    /// The session to download this track with. A Subsonic server with a self-signed
+    /// The session to download this track with. A server with a self-signed
     /// certificate needs its own session, or every download is refused.
     func downloadSession(for track: Track) -> URLSession {
-        (adapters[track.source] as? SubsonicSourceAdapter)?.session ?? .shared
+        (adapters[track.source] as? any MusicServerAdapter)?.session ?? .shared
     }
 
     /// Forgets any cached sign-in for the track's source, so the next request signs in again.
@@ -192,12 +192,23 @@ protocol MusicSourceAdapter: Actor {
     func fetchTracks() async throws -> [Track]
 }
 
+/// A music server such as Navidrome or Jellyfin: songs, covers and lyrics, and hearts and
+/// playlists to keep the same. Its songs are `.subsonicID`, whichever kind of server it is.
+protocol MusicServerAdapter: MusicSourceAdapter, ServerLibrary {
+    nonisolated var session: URLSession { get }
+    /// `maxBitrate` in kbps asks the server for a smaller MP3; nil is the original file.
+    func streamURL(for trackID: String, maxBitrate: Int?) async throws -> URL
+    /// The server's own picture for a cover ID, or nil if it has none.
+    func coverArt(id: String) async -> Data?
+    func timedLyrics(songID: String) async -> [LyricsLine]?
+}
+
 // MARK: - Concrete adapters (stubs — each filled in with full logic)
 
 // LocalSource is handled directly by LibraryScanner + SourceResolver (local file path).
 // Adapters below handle sources that require network or auth.
 
-actor SubsonicSourceAdapter: MusicSourceAdapter {
+actor SubsonicSourceAdapter: MusicServerAdapter {
     let sourceID: MusicSourceID
     private let config: SubsonicSourceConfig
     nonisolated let session: URLSession

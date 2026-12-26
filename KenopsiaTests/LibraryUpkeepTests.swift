@@ -584,23 +584,41 @@ final class RemoveCopiesTests: XCTestCase {
         XCTAssertEqual(store.albums.values.first?.trackIDs.count, 2)
     }
 
+    func testRemovedCopiesStayAwayUntilTheKeeperGoes() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).json")
+        let songs = [song(0), song(1), song(1000)]
+        var store = LibraryStore(storageURL: file)
+        store.merge(tracks: songs, from: source)
+        store.removeCopies(keepers: [songs[1].id: songs[0].id])
+        store = LibraryStore(storageURL: file)
+        store.merge(tracks: songs, from: source)
+        XCTAssertEqual(Set(store.tracks.keys), [songs[0].id, songs[2].id])
+        // The kept song's file is deleted: the copy is needed again.
+        store.pruneTracks(from: source, keepingURIKeys: [songs[1].uri.stableKey, songs[2].uri.stableKey])
+        store.merge(tracks: Array(songs[1...]), from: source)
+        XCTAssertEqual(Set(store.tracks.values.map(\.uri)), [songs[1].uri, songs[2].uri])
+    }
+
+    func testForgettingBringsCopiesBack() {
+        let store = emptyStore(), songs = [song(0), song(1)]
+        store.merge(tracks: songs, from: source)
+        store.removeCopies(keepers: [songs[1].id: songs[0].id])
+        store.forgetRemovedCopies()
+        store.merge(tracks: songs, from: source)
+        XCTAssertEqual(store.tracks.count, 2)
+    }
+
     func testThousandsGoAtOnce() {
         let store = emptyStore()
         store.merge(tracks: (0..<6000).map { song($0, "Artist \($0 / 20)") }, from: source)
-        var start = Date()
         let groups = DuplicateFinder.duplicateGroups(in: Array(store.tracks.values))
-        print("TIMING find", Date().timeIntervalSince(start))
         XCTAssertEqual(groups.count, 3000)
         var keepers: [UUID: UUID] = [:]
         for group in groups { for copy in group.redundantCopies { keepers[copy.id] = group.tracks[0].id } }
-        start = Date()
+        let start = Date()
         store.removeCopies(keepers: keepers)
-        print("TIMING remove", Date().timeIntervalSince(start))
         XCTAssertEqual(store.tracks.count, 3000)
         XCTAssertLessThan(Date().timeIntervalSince(start), 2)
-        start = Date()
-        store.delete(trackID: groups[0].tracks[0].id)
-        print("TIMING one", Date().timeIntervalSince(start))
     }
 }
 

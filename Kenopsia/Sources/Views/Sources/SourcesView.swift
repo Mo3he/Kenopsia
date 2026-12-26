@@ -242,7 +242,7 @@ struct SourceDetailView: View {
                     set: { v in guard case .local(var c) = source.config else { return }; c.watchForChanges = v; source.config = .local(c) }
                 ))
             } header: { Text("Folder") } footer: { Text(LocalSourceConfig.watchExplanation) }
-        case .subsonic:
+        case .subsonic, .jellyfin:
             Section("Server") {
                 TextField("https://music.example.com", text: subsonicURLBinding)
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -252,24 +252,20 @@ struct SourceDetailView: View {
             }
             Section {
                 Toggle("Sync Favourites and Playlists", isOn: Binding(
-                    get: { guard case .subsonic(let c) = source.config else { return false }; return c.syncsWithServer != false },
-                    set: { v in
-                        guard case .subsonic(var c) = source.config else { return }
-                        c.syncsWithServer = v
-                        source.config = .subsonic(c)
-                    }
+                    get: { source.config.server?.syncsWithServer != false },
+                    set: { source.config.server?.syncsWithServer = $0 }
                 ))
             } footer: {
                 Text("Hearts and playlists stay the same in Kenopsia and on your server. Changes in either place show up in the other.")
             }
             Section("Security") {
                 Toggle(isOn: Binding(
-                    get: { guard case .subsonic(let c) = source.config else { return false }; return c.allowsSelfSignedCertificate },
-                    set: { v in guard case .subsonic(var c) = source.config else { return }; c.allowsSelfSignedCertificate = v; source.config = .subsonic(c) }
+                    get: { source.config.server?.allowsSelfSignedCertificate == true },
+                    set: { source.config.server?.allowsSelfSignedCertificate = $0 }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Allow self-signed certificate")
-                        Text("Enable for home Navidrome/Subsonic servers with untrusted TLS certificates.")
+                        Text("Only for your own server at home. Leave this off for servers on the internet.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -356,24 +352,24 @@ struct SourceDetailView: View {
 
     private var subsonicURLBinding: Binding<String> {
         Binding(
-            get: { guard case .subsonic(let c) = source.config else { return "" }; return c.serverURL },
-            set: { v in guard case .subsonic(var c) = source.config else { return }; c.serverURL = v; source.config = .subsonic(c) }
+            get: { source.config.server?.serverURL ?? "" },
+            set: { source.config.server?.serverURL = $0 }
         )
     }
     private var subsonicUsernameBinding: Binding<String> {
         Binding(
-            get: { guard case .subsonic(let c) = source.config else { return "" }; return c.username },
-            set: { v in guard case .subsonic(var c) = source.config else { return }; c.username = v; source.config = .subsonic(c) }
+            get: { source.config.server?.username ?? "" },
+            set: { source.config.server?.username = $0 }
         )
     }
     private var subsonicPasswordBinding: Binding<String> {
         Binding(
-            get: { guard case .subsonic(let c) = source.config else { return "" }; return (try? KeychainHelper.shared.read(key: c.keychainKey)) ?? "" },
+            get: { guard let c = source.config.server else { return "" }; return (try? KeychainHelper.shared.read(key: c.keychainKey)) ?? "" },
             set: { val in
-                guard case .subsonic(var c) = source.config else { return }
+                guard var c = source.config.server else { return }
                 let key = c.keychainKey.isEmpty ? "sub_\(source.id.rawValue)" : c.keychainKey
                 try? KeychainHelper.shared.save(key: key, value: val)
-                c.keychainKey = key; source.config = .subsonic(c)
+                c.keychainKey = key; source.config.server = c
             }
         )
     }
@@ -467,6 +463,7 @@ struct SourceTypePickerView: View {
         .init(kind: .appleMusic, headline: "Apple Music",           detail: "Play from your Apple Music library"),
         .init(kind: .nas,        headline: "NAS / DLNA Server",      detail: "Stream from a home server or network drive"),
         .init(kind: .subsonic,   headline: "Subsonic / Navidrome",   detail: "Self-hosted music server with API access"),
+        .init(kind: .jellyfin,   headline: "Jellyfin",               detail: "The music on your Jellyfin server"),
         .init(kind: .webRadio,   headline: "Web Radio",              detail: "Internet radio via stream URL"),
         .init(kind: .cloud,      headline: "Cloud Drive",            detail: "iCloud Drive and Backblaze B2"),
     ]
@@ -552,7 +549,7 @@ struct AddSourceConfigView: View {
                 TextField(defaultName, text: $displayName)
             }
             configFields
-            if kind == .subsonic || (kind == .nas && nasProtocol == .dlna) {
+            if isServer || (kind == .nas && nasProtocol == .dlna) {
                 testConnectionSection
             }
             Section {
@@ -605,7 +602,7 @@ struct AddSourceConfigView: View {
                 Toggle("Watch for Changes", isOn: $watchForChanges)
             } header: { Text("Folder") } footer: { Text(LocalSourceConfig.watchExplanation) }
 
-        case .subsonic:
+        case .subsonic, .jellyfin:
             Section("Server") {
                 TextField("https://music.example.com", text: $subURL)
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -754,6 +751,7 @@ struct AddSourceConfigView: View {
             Button {
                 Task {
                     if kind == .subsonic { await testSubsonicConnection() }
+                    else if kind == .jellyfin { await testJellyfinConnection() }
                     else if kind == .nas { await testNASConnection() }
                 }
             } label: {
@@ -765,7 +763,7 @@ struct AddSourceConfigView: View {
             }
             .disabled({
                 if case .testing = connectionStatus { return true }
-                if kind == .subsonic { return subURL.isEmpty || subUsername.isEmpty || subPassword.isEmpty }
+                if isServer { return subURL.isEmpty || subUsername.isEmpty || subPassword.isEmpty }
                 if kind == .nas { return nasHost.isEmpty }
                 return true
             }())
@@ -783,7 +781,7 @@ struct AddSourceConfigView: View {
     private var isValid: Bool {
         switch kind {
         case .local:        return localBookmark != nil
-        case .subsonic:     return !subURL.isEmpty && !subUsername.isEmpty && !subPassword.isEmpty
+        case .subsonic, .jellyfin: return !subURL.isEmpty && !subUsername.isEmpty && !subPassword.isEmpty
         case .nas:
             switch nasProtocol {
             case .dlna: return true   // host is optional — SSDP discovers if left empty
@@ -797,6 +795,8 @@ struct AddSourceConfigView: View {
             }
         }
     }
+
+    private var isServer: Bool { kind == .subsonic || kind == .jellyfin }
 
     private var defaultName: String {
         kind == .cloud ? cloudProvider.displayName : kind.defaultDisplayName
@@ -813,15 +813,11 @@ struct AddSourceConfigView: View {
         switch kind {
         case .local:
             config = .local(LocalSourceConfig(bookmarkData: localBookmark, watchForChanges: watchForChanges))
-        case .subsonic:
+        case .subsonic, .jellyfin:
             let key = "sub_\(UUID().uuidString)"
             try? KeychainHelper.shared.save(key: key, value: subPassword)
-            config = .subsonic(SubsonicSourceConfig(
-                serverURL: subURL.trimmingCharacters(in: .whitespacesAndNewlines),
-                username: subUsername,
-                keychainKey: key,
-                allowsSelfSignedCertificate: subAllowsSelfSigned
-            ))
+            let server = serverConfig(keychainKey: key)
+            config = kind == .jellyfin ? .jellyfin(server) : .subsonic(server)
         case .nas:
             var nasCfg = NASSourceConfig()
             nasCfg.host = nasHost
@@ -862,7 +858,30 @@ struct AddSourceConfigView: View {
         }
     }
 
+    private func serverConfig(keychainKey: String) -> SubsonicSourceConfig {
+        SubsonicSourceConfig(
+            serverURL: subURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: subUsername,
+            keychainKey: keychainKey,
+            allowsSelfSignedCertificate: subAllowsSelfSigned
+        )
+    }
+
     // MARK: - Network tests
+
+    private func testJellyfinConnection() async {
+        connectionStatus = .testing
+        do {
+            let adapter = JellyfinSourceAdapter(sourceID: MusicSourceID(), config: serverConfig(keychainKey: ""),
+                                                password: subPassword)
+            let count = try await adapter.testSignIn()
+            connectionStatus = count > 0
+                ? .success("Connected, \(count) \(count == 1 ? "song" : "songs")")
+                : .failure("Connected, but this user can\u{2019}t see any music. Add a music library in Jellyfin first.")
+        } catch {
+            connectionStatus = .failure(SourceError.message(for: error))
+        }
+    }
 
     private func testSubsonicConnection() async {
         connectionStatus = .testing
@@ -951,6 +970,7 @@ extension MusicSourceKind {
         case .local:        .blue
         case .nas:          .indigo
         case .subsonic:     .purple
+        case .jellyfin:     .green
         case .webRadio:     .orange
         case .cloud:        .cyan
         case .wifiTransfer: .teal
@@ -963,6 +983,7 @@ extension MusicSourceKind {
         case .local:        UIDevice.current.userInterfaceIdiom == .pad ? "On This iPad" : "On This iPhone"
         case .nas:          "My NAS"
         case .subsonic:     "Navidrome"
+        case .jellyfin:     "Jellyfin"
         case .webRadio:     "Web Radio"
         case .cloud:        "Cloud Drive"
         case .wifiTransfer: "Wi-Fi Transfer"

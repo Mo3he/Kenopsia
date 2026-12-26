@@ -273,7 +273,7 @@ struct TagEditorView: View {
         switch track.uri {
         case .localFile:      "Local File"
         case .remoteURL:      "Remote URL"
-        case .subsonicID:     "Subsonic"
+        case .subsonicID:     "Music Server"
         case .dlnaURL:        "DLNA / NAS"
         case .webRadio:       "Web Radio"
         case .cloudFile(let p, _): p.rawValue.capitalized

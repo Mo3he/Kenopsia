@@ -25,7 +25,7 @@ actor LyricsService {
 
         // 2. Try the server the song is on
         if case .subsonicID(_, let id) = track.uri,
-           let server = await SourceResolver.shared.adapter(for: track.source) as? SubsonicSourceAdapter,
+           let server = await SourceResolver.shared.adapter(for: track.source) as? any MusicServerAdapter,
            let lines = await server.timedLyrics(songID: id) { return lines }
 
         // 3. Try LRCLIB

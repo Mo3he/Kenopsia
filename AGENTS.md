@@ -24,7 +24,7 @@ xcodebuild ... build 2>&1 | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED"
 Kenopsia/Sources/
   App/            KenopsiaApp.swift
   Models/         Track, MusicSource, Queue, Playlist, Album, PlayerState
-  Services/       AudioEngine, PlaybackService, SourceResolver, LibraryStore, LibraryScanner,
+  Services/       AudioEngine, PlaybackService, SourceResolver, JellyfinSource, LibraryStore, LibraryScanner,
                   AppleMusicService, ArtworkCache/FetchService, LyricsService,
                   OfflineCacheService, TagWriter, SubsonicModels, DLNABrowser,
                   ListeningStatsStore
@@ -48,6 +48,8 @@ ROADMAP.md        Feature backlog with implementation notes
 ### Source adapter pattern
 
 All adapters conform to `protocol MusicSourceAdapter: Actor`. Register via `SourceViewModel.registerAdapter(_:)`. The adapter must implement `fetchTracks() async throws -> [Track]`. `SourceResolver` dispatches URL resolution to the correct adapter at playback time.
+
+Navidrome and Jellyfin both conform to `MusicServerAdapter`, and the songs of both are `.subsonicID`.
 
 ### LibraryStore (@MainActor)
 

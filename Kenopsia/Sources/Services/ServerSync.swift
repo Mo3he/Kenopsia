@@ -25,7 +25,7 @@ struct ServerPlaylist: Equatable {
 }
 
 // MARK: - ServerSync
-/// Keeps favourites and playlists the same in Kenopsia and on a Subsonic or Navidrome server.
+/// Keeps favourites and playlists the same in Kenopsia and on a music server (Navidrome, Jellyfin).
 ///
 /// Compares three things: what both sides agreed on last time, what Kenopsia has and what the
 /// server has. That tells who changed what, so changes made on either side survive, also when
@@ -233,7 +233,7 @@ private extension Array where Element: Hashable {
 }
 
 // MARK: - Subsonic API
-extension SubsonicSourceAdapter: ServerLibrary {
+extension SubsonicSourceAdapter {
     private struct Reply: Decodable {
         struct Body: Decodable {
             struct Failure: Decodable { var code: Int? }
@@ -326,7 +326,7 @@ extension SubsonicSourceAdapter: ServerLibrary {
     }
 }
 
-private extension Array {
+extension Array {
     func parts(of size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
     }

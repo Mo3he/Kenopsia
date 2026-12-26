@@ -9,7 +9,7 @@ Download it on the iOS App Store here
 
 ## Features
 
-- Play music from local files, iCloud Drive, Subsonic/Navidrome servers, NAS/DLNA, Backblaze B2, and Apple Music
+- Play music from local files, iCloud Drive, Subsonic/Navidrome and Jellyfin servers, NAS/DLNA, Backblaze B2, and Apple Music
 - Gapless playback with crossfade
 - 10-band parametric EQ with custom presets
 - Synced lyrics via LRC files or LRCLIB

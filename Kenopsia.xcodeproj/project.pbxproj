@@ -54,6 +54,7 @@
 		65A1A29D5A50EB314C9631C9 /* FileOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = E331EAA53DCF9A92DD1F8279 /* FileOpener.swift */; };
 		6812D5527BE25F6A0BC434DD /* MiniPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF67D77FD4C6A95CD20ECA8D /* MiniPlayerView.swift */; };
 		696AEC7EDD9B5DA04273DC76 /* PlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 788E07726127ABF877779199 /* PlaybackIntents.swift */; };
+		6B344DF6BFE7BE2FE00B506A /* JellyfinSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = D86A9919030FB831A8B5153E /* JellyfinSource.swift */; };
 		6BCBD2F14527AEF3B86154AF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5271F17F31FA49CFAF6D1FD8 /* SettingsView.swift */; };
 		6E1A7892038638FEFF33A30B /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 535278952D3E1109A8F09499 /* RootView.swift */; };
 		704B0731074ECD34A70B4E37 /* album_vicious.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 067A5302013087DCE947D038 /* album_vicious.jpg */; };
@@ -123,6 +124,7 @@
 		C7F681114AEB1AF156E323BE /* cylinders_04.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = B5F2DF02ABABDDA03B3EC121 /* cylinders_04.mp3 */; };
 		C8B356BE0DB1A170410266A5 /* virtual_cosmo.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 0538968B1E97E9E13F7DBB04 /* virtual_cosmo.jpg */; };
 		C9846536C6AD61D1C4A19837 /* GoogleSansRegular.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 1924185016326DBBB43659DC /* GoogleSansRegular.bundle */; };
+		CA4AE8F0DC2FA1EEF36973FF /* JellyfinTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D8BBFC97DF31F661FB8A0B /* JellyfinTests.swift */; };
 		CD15888EF9015F82E1E06BC5 /* SourceResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CCDF0A1C9711DB29F5EA7A2 /* SourceResolver.swift */; };
 		CD94CDE290C1ED2EA4E715DC /* MusicSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B4CFB69AA00CD97366869E6 /* MusicSource.swift */; };
 		CD9BD984D599925C964800D5 /* idea_04.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = CFAC1B02CA84D7888CE52B39 /* idea_04.mp3 */; };
@@ -327,6 +329,7 @@
 		C32A5D9DC3F5803DAC32699D /* ServerSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSync.swift; sourceTree = "<group>"; };
 		C483B308368A4B7A14DE73B1 /* Playlist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playlist.swift; sourceTree = "<group>"; };
 		C4B4B3B296A7FBF585AA3EF7 /* ScreenshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTests.swift; sourceTree = "<group>"; };
+		C4D8BBFC97DF31F661FB8A0B /* JellyfinTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinTests.swift; sourceTree = "<group>"; };
 		C68C44FB1583D7FEF22772D5 /* vicious_01.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = vicious_01.mp3; sourceTree = "<group>"; };
 		C6B9C9C4B60C9BAA9A24DC0A /* MusicRecognitionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicRecognitionService.swift; sourceTree = "<group>"; };
 		CBF2C267AB191792D2CAFE23 /* TagEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagEditorView.swift; sourceTree = "<group>"; };
@@ -337,6 +340,7 @@
 		D4E7718B2C7DDEF58AF3FDE9 /* cylinders_05.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = cylinders_05.mp3; sourceTree = "<group>"; };
 		D601164BD3EE0735B9034DE0 /* SubsonicModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubsonicModels.swift; sourceTree = "<group>"; };
 		D758312759DECAF123A3F5D6 /* vicious_03.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = vicious_03.mp3; sourceTree = "<group>"; };
+		D86A9919030FB831A8B5153E /* JellyfinSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinSource.swift; sourceTree = "<group>"; };
 		D917D124283DA316A796BD72 /* KenopsiaWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KenopsiaWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA43845A06CE9E3E5AEC8C66 /* super_04.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = super_04.mp3; sourceTree = "<group>"; };
 		DCA63149A14BBE1D7290F800 /* DuplicateFinderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DuplicateFinderView.swift; sourceTree = "<group>"; };
@@ -716,6 +720,7 @@
 				4D14ACF2A7A0DF285054E279 /* DuplicateFinder.swift */,
 				E331EAA53DCF9A92DD1F8279 /* FileOpener.swift */,
 				42DBDB987B254AC73532641B /* GenreIndex.swift */,
+				D86A9919030FB831A8B5153E /* JellyfinSource.swift */,
 				7B714E2113B2E2AE3E7AA2C5 /* LibraryScanner.swift */,
 				913F47C740EBBB8FA985FF19 /* LibraryStore.swift */,
 				FE026C35D02CECB6F52206AD /* ListeningStatsStore.swift */,
@@ -783,6 +788,7 @@
 				F2B616FDE771921D8A49929D /* CarPlayAndGenreTests.swift */,
 				8741DEE4356CA8C1249A58EC /* CloudAndRemoteTests.swift */,
 				C0602E46D89B74C3211F9092 /* DuplicateFinderTests.swift */,
+				C4D8BBFC97DF31F661FB8A0B /* JellyfinTests.swift */,
 				5F128AA88EF5D532E18D043D /* LibraryUpkeepTests.swift */,
 				36D990598A3A601CDACE12FE /* QueueAndPlaylistTests.swift */,
 				EB451A86C7C00F5A7022B7E7 /* SmartPlaylistEvaluatorTests.swift */,
@@ -1063,6 +1069,7 @@
 				8A4C26DFAB13E96EE9BE7C92 /* EQView.swift in Sources */,
 				65A1A29D5A50EB314C9631C9 /* FileOpener.swift in Sources */,
 				DBEDF5BAFF1562DBC258159C /* GenreIndex.swift in Sources */,
+				6B344DF6BFE7BE2FE00B506A /* JellyfinSource.swift in Sources */,
 				5C72D0059EBF97290B0BB2B1 /* KenopsiaApp.swift in Sources */,
 				1D8FD5B9E840758DE68B0F9D /* LibraryScanner.swift in Sources */,
 				5174990BB6E0861FFBF49615 /* LibraryStore.swift in Sources */,
@@ -1127,6 +1134,7 @@
 				FCDE17F5C3F0B9CA681E7A8D /* CarPlayAndGenreTests.swift in Sources */,
 				864BB197F08D7FE3AA712272 /* CloudAndRemoteTests.swift in Sources */,
 				9887D4D45374E0F450BF20BA /* DuplicateFinderTests.swift in Sources */,
+				CA4AE8F0DC2FA1EEF36973FF /* JellyfinTests.swift in Sources */,
 				19E18F640E441A470481CB21 /* LibraryUpkeepTests.swift in Sources */,
 				1EB650CCE3792386CB09E077 /* QueueAndPlaylistTests.swift in Sources */,
 				3057FC286219BFDE8591CDC6 /* SmartPlaylistEvaluatorTests.swift in Sources */,

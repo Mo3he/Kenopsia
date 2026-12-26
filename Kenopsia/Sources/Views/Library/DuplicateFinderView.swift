@@ -40,6 +40,18 @@ struct DuplicateFinderView: View {
         .navigationTitle("Duplicates")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if library.removedCopyCount > 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Bring Back \(library.removedCopyCount) Removed", systemImage: "arrow.uturn.backward") {
+                            library.forgetRemovedCopies()
+                            for source in sources.sources where source.isEnabled { sources.scan(source: source) }
+                        }
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Task { await scan() }
@@ -60,7 +72,7 @@ struct DuplicateFinderView: View {
             Button("Remove \(totalRedundant) from Library", role: .destructive) { cleanUpAll() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Keeps the highest-quality copy of each song. This removes the others from your library. The files themselves are left alone.")
+            Text("Keeps the best copy on every album. This removes the others from your library. The files themselves are left alone, and you can bring them back from the menu.")
         }
         .task { await scan() }
     }
@@ -77,7 +89,9 @@ struct DuplicateFinderView: View {
 
     private var cleanUpBar: some View {
         VStack(spacing: 8) {
-            Text("\(groups.count) \(groups.count == 1 ? "song" : "songs") with duplicates · \(totalRedundant) extra \(totalRedundant == 1 ? "copy" : "copies")")
+            Text(totalRedundant > 0
+                 ? "\(groups.count) \(groups.count == 1 ? "song" : "songs") with duplicates · \(totalRedundant) extra \(totalRedundant == 1 ? "copy" : "copies")"
+                 : "What\u{2019}s left is the same song on different albums.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if totalReclaimable > 0 {
@@ -85,14 +99,17 @@ struct DuplicateFinderView: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            Button(role: .destructive) {
-                confirmingCleanUp = true
-            } label: {
-                Text("Keep Best, Remove the Rest")
-                    .frame(maxWidth: .infinity)
+            if totalRedundant > 0 {
+                Button(role: .destructive) {
+                    confirmingCleanUp = true
+                } label: {
+                    Text("Keep Best, Remove the Rest")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
         }
+        .frame(maxWidth: .infinity)
         .padding()
         // Clear the mini player, which floats above the tab bar whenever
         // something is loaded. Without this the action button is completely
@@ -140,6 +157,11 @@ struct DuplicateFinderView: View {
                             .background(accent.opacity(0.18), in: Capsule())
                             .foregroundStyle(accent)
                     }
+                }
+                if !track.album.isEmpty {
+                    Text(track.album)
+                        .font(.caption)
+                        .lineLimit(1)
                 }
                 Text(detailLine(for: track))
                     .font(.caption2)
@@ -198,12 +220,14 @@ struct DuplicateFinderView: View {
     private func cleanUpAll() {
         var keepers: [UUID: UUID] = [:]
         for group in groups {
-            guard let keeper = group.suggestedKeeper else { continue }
-            for copy in group.redundantCopies { keepers[copy.id] = keeper.id }
+            for (copy, keeper) in group.extraCopies { keepers[copy.id] = keeper.id }
         }
         library.removeCopies(keepers: keepers)
         removedCount += keepers.count
-        groups = []
+        groups = groups.compactMap { group in
+            let left = group.tracks.filter { keepers[$0.id] == nil }
+            return left.count > 1 ? DuplicateGroup(id: group.id, tracks: left) : nil
+        }
     }
 
     // MARK: - Scan

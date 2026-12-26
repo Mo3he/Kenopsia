@@ -19,6 +19,14 @@ final class LibraryStore: ObservableObject {
     private let decoder = JSONDecoder()
     private let storageURL: URL
 
+    /// Copies the user took out, and the song each was a copy of, by their `stableKey`s. The
+    /// files still exist, so without this the next scan would bring them back. Kept next to
+    /// the library.
+    @Published private(set) var removedCopies: [String: String] = [:]
+    private var copiesURL: URL {
+        storageURL.deletingPathExtension().appendingPathExtension("copies.json")
+    }
+
     /// A library in a file of its own, for tests.
     init(storageURL: URL) {
         self.storageURL = storageURL
@@ -41,6 +49,7 @@ final class LibraryStore: ObservableObject {
     /// own is the same song moved (iOS can move the app's folders in an update), so it keeps
     /// its favourites, play counts and place in playlists.
     func merge(tracks newTracks: [Track], from sourceID: MusicSourceID, stillPresent: Set<String>? = nil) {
+        let newTracks = withoutRemovedCopies(newTracks)
         // Build a URI-keyed lookup of existing tracks for this source so rescans update rather than duplicate.
         var byURI: [String: UUID] = [:]
         for (id, track) in tracks where track.source == sourceID {
@@ -138,6 +147,14 @@ final class LibraryStore: ObservableObject {
     /// Takes copies of songs out of the library, in one go. `keepers` says which song stays for
     /// each one; it takes the copy's place in playlists and gets its heart and plays.
     func removeCopies(keepers: [UUID: UUID]) {
+        var removed = removedCopies
+        for (id, keeperID) in keepers where id != keeperID {
+            guard let copy = tracks[id]?.uri.stableKey, let keeper = tracks[keeperID]?.uri.stableKey else { continue }
+            for (key, value) in removed where value == copy { removed[key] = keeper }
+            removed[copy] = keeper
+            removed[keeper] = nil
+        }
+        setRemovedCopies(removed)
         var tracks = self.tracks
         for (id, keeperID) in keepers where id != keeperID {
             guard var keeper = tracks[keeperID], let copy = tracks.removeValue(forKey: id) else { continue }
@@ -168,6 +185,24 @@ final class LibraryStore: ObservableObject {
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
         changed.forEach { NotificationCenter.default.post(name: .playlistDidChange, object: $0) }
         Set(gained).compactMap { tracks[$0] }.forEach { NotificationCenter.default.post(name: .favouriteDidChange, object: $0) }
+    }
+
+    /// The next scans bring back every copy that was taken out.
+    func forgetRemovedCopies() { setRemovedCopies([:]) }
+
+    private func setRemovedCopies(_ copies: [String: String]) {
+        removedCopies = copies
+        try? encoder.encode(copies).write(to: copiesURL, options: .atomic)
+    }
+
+    /// A copy stays out for as long as the song that was kept is still there.
+    private func withoutRemovedCopies(_ new: [Track]) -> [Track] {
+        guard !removedCopies.isEmpty else { return new }
+        let kept = Set(removedCopies.values)
+        let present = Set(new.map(\.uri.stableKey)).union(tracks.values.map(\.uri.stableKey)).intersection(kept)
+        return new.filter { track in
+            removedCopies[track.uri.stableKey].map { !present.contains($0) } ?? true
+        }
     }
 
     func removeTracks(from sourceID: MusicSourceID) {
@@ -297,6 +332,9 @@ final class LibraryStore: ObservableObject {
     }
 
     private func load() {
+        if let data = try? Data(contentsOf: copiesURL) {
+            removedCopies = (try? decoder.decode([String: String].self, from: data)) ?? [:]
+        }
         guard let data = try? Data(contentsOf: storageURL) else { return }
         guard let payload = try? decoder.decode(StoragePayload.self, from: data) else {
             // Never lose a library that can't be read: the next save would replace it.

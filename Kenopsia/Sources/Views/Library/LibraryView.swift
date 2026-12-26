@@ -326,7 +326,9 @@ private struct AlphaSections<Item: Identifiable, Cell: View>: View {
         } else {
             ForEach(sections, id: \.letter) { section in
                 if let first = section.items.first {
-                    cell(first).id(section.letter)
+                    cell(first)
+                        .id(first.id)   // or it keeps the picture of the one before
+                        .id(section.letter)
                     ForEach(section.items.dropFirst()) { cell($0) }
                 }
             }
@@ -368,6 +370,8 @@ struct AlbumListView: View {
                             LazyVGrid(columns: columns, spacing: 12) {
                                 sectionedContent { album in AlbumGridCell(album: album) }
                             }
+                            // Left to change by itself, it can lose the first item.
+                            .id(lettersFillRows(sections))
                         } else {
                             LazyVStack(spacing: 0) {
                                 // Rows size to their content, so without this
@@ -583,6 +587,8 @@ struct ArtistListView: View {
                             LazyVGrid(columns: columns, spacing: 12) {
                                 sectionedContent { artist in ArtistGridCell(artist: artist) }
                             }
+                            // Left to change by itself, it can lose the first item.
+                            .id(lettersFillRows(sections))
                         } else {
                             LazyVStack(spacing: 0) {
                                 // Rows size to their content, so without this

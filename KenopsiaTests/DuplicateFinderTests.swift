@@ -175,3 +175,26 @@ struct DuplicateKeeperTests {
         #expect(group.reclaimableBytes == 0)
     }
 }
+
+// MARK: - Extra copies
+
+@Suite("Extra copies")
+struct ExtraCopiesTests {
+    private func copy(_ album: String, _ bitrate: Int) -> Track {
+        var track = dupTrack(bitrateBps: bitrate)
+        track.album = album
+        return track
+    }
+
+    @Test func everyAlbumKeepsItsSong() {
+        let hits = copy("Hits", 320), hitsAgain = copy("HITS", 192), first = copy("First", 128), loose = copy("", 999)
+        let group = DuplicateGroup(id: "g", tracks: [loose, first, hitsAgain, hits])
+        #expect(Set(group.redundantCopies.map(\.id)) == [hitsAgain.id, loose.id])
+        #expect(group.extraCopies.allSatisfy { $0.keeper.id == hits.id })
+    }
+
+    @Test func withoutAlbumsTheBestStays() {
+        let good = copy("", 320), bad = copy("[Unknown Album]", 128)
+        #expect(DuplicateGroup(id: "g", tracks: [bad, good]).redundantCopies.map(\.id) == [bad.id])
+    }
+}

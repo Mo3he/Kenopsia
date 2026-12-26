@@ -42,6 +42,7 @@ enum MusicSourceKind: String, Codable, CaseIterable {
     case local          // on-device files
     case nas            // DLNA / UPnP / SMB
     case subsonic       // Subsonic / Navidrome API
+    case jellyfin
     case webRadio       // SHOUTcast, Icecast, raw stream URL
     case cloud          // iCloud Drive, Backblaze B2
     case wifiTransfer   // built-in HTTP server for drag-and-drop uploads
@@ -52,6 +53,7 @@ enum MusicSourceKind: String, Codable, CaseIterable {
         case .local:        "Local Library"
         case .nas:          "NAS / DLNA"
         case .subsonic:     "Subsonic / Navidrome"
+        case .jellyfin:     "Jellyfin"
         case .webRadio:     "Web Radio"
         case .cloud:        "Cloud Drive"
         case .wifiTransfer: "Wi-Fi Transfer"
@@ -64,6 +66,7 @@ enum MusicSourceKind: String, Codable, CaseIterable {
         case .local:        "internaldrive"
         case .nas:          "server.rack"
         case .subsonic:     "antenna.radiowaves.left.and.right"
+        case .jellyfin:     "music.note.tv"
         case .webRadio:     "radio"
         case .cloud:        "icloud"
         case .wifiTransfer: "wifi"
@@ -79,10 +82,29 @@ enum MusicSourceConfig: Codable, Equatable {
     case local(LocalSourceConfig)
     case nas(NASSourceConfig)
     case subsonic(SubsonicSourceConfig)
+    case jellyfin(SubsonicSourceConfig)
     case webRadio(WebRadioSourceConfig)
     case cloud(CloudSourceConfig)
     case wifiTransfer(WiFiTransferConfig)
     case appleMusic(AppleMusicSourceConfig)
+
+    /// The address and user of a music server, whichever kind it is.
+    var server: SubsonicSourceConfig? {
+        get {
+            switch self {
+            case .subsonic(let config), .jellyfin(let config): config
+            default: nil
+            }
+        }
+        set {
+            guard let newValue else { return }
+            switch self {
+            case .subsonic: self = .subsonic(newValue)
+            case .jellyfin: self = .jellyfin(newValue)
+            default: break
+            }
+        }
+    }
 }
 
 // MARK: - Per-source config types
@@ -112,6 +134,7 @@ struct NASSourceConfig: Codable, Equatable {
     enum NASProtocol: String, Codable, Equatable { case dlna, smb }
 }
 
+/// Also used for Jellyfin, which needs the same things.
 struct SubsonicSourceConfig: Codable, Equatable {
     var serverURL: String       // e.g. "https://music.home.arpa"
     var username: String

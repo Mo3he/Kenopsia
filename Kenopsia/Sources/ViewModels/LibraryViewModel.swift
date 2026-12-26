@@ -136,6 +136,9 @@ final class LibraryViewModel: ObservableObject {
     func delete(trackID: UUID) { store.delete(trackID: trackID) }
     func removeCopies(keepers: [UUID: UUID]) { store.removeCopies(keepers: keepers) }
 
+    var removedCopyCount: Int { store.removedCopies.count }
+    func forgetRemovedCopies() { store.forgetRemovedCopies() }
+
     /// Every song, whatever is being searched for or filtered in the library.
     var allTracks: [Track] { Array(store.tracks.values) }
 

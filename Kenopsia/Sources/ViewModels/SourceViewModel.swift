@@ -54,7 +54,7 @@ final class SourceViewModel: ObservableObject {
     /// Several changes close together go in one round.
     func syncServer(_ sourceID: MusicSourceID, after seconds: Double = 0) {
         guard let source = sources.first(where: { $0.id == sourceID }), source.isEnabled,
-              case .subsonic(let cfg) = source.config, cfg.syncsWithServer != false else { return }
+              let cfg = source.config.server, cfg.syncsWithServer != false else { return }
         waitingSyncs[sourceID]?.cancel()
         waitingSyncs[sourceID] = Task {
             try? await Task.sleep(for: .seconds(seconds))
@@ -63,7 +63,7 @@ final class SourceViewModel: ObservableObject {
             syncTasks[sourceID] = Task {
                 await previous?.value
                 await registrationTasks[sourceID]?.value
-                guard let adapter = await resolver.adapter(for: sourceID) as? SubsonicSourceAdapter,
+                guard let adapter = await resolver.adapter(for: sourceID) as? any MusicServerAdapter,
                       sources.contains(where: { $0.id == sourceID }) else { return }
                 do {
                     try await ServerSync().sync(sourceID: sourceID, server: adapter)
@@ -80,7 +80,7 @@ final class SourceViewModel: ObservableObject {
     func servers(for tracks: [Track]) -> [MusicSource] {
         let ids = Set(tracks.map(\.source))
         return sources.filter {
-            guard case .subsonic(let cfg) = $0.config else { return false }
+            guard let cfg = $0.config.server else { return false }
             return $0.isEnabled && cfg.syncsWithServer != false && ids.contains($0.id)
         }
     }
@@ -157,7 +157,7 @@ final class SourceViewModel: ObservableObject {
             localScopeURLs.removeValue(forKey: sourceID)?.stopAccessingSecurityScopedResource()
             // Delete Keychain entries so credentials are not orphaned.
             switch source.config {
-            case .subsonic(let c):     if !c.keychainKey.isEmpty { KeychainHelper.shared.delete(key: c.keychainKey) }
+            case .subsonic(let c), .jellyfin(let c): if !c.keychainKey.isEmpty { KeychainHelper.shared.delete(key: c.keychainKey) }
             case .nas(let c):          if !c.keychainKey.isEmpty { KeychainHelper.shared.delete(key: c.keychainKey) }
             case .cloud(let c):        if !c.keychainKey.isEmpty { KeychainHelper.shared.delete(key: c.keychainKey) }
             case .wifiTransfer(let c): if !c.keychainKey.isEmpty { KeychainHelper.shared.delete(key: c.keychainKey) }
@@ -235,8 +235,8 @@ final class SourceViewModel: ObservableObject {
                         return
                     }
 
-                case .subsonic:
-                    guard let adapter = await resolver.adapter(for: source.id) as? SubsonicSourceAdapter else {
+                case .subsonic, .jellyfin:
+                    guard let adapter = await resolver.adapter(for: source.id) as? any MusicServerAdapter else {
                         fail(SourceError.adapterNotFound.localizedDescription)
                         return
                     }
@@ -465,6 +465,9 @@ final class SourceViewModel: ObservableObject {
         switch source.config {
         case .subsonic(let config):
             let adapter = SubsonicSourceAdapter(sourceID: source.id, config: config)
+            registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
+        case .jellyfin(let config):
+            let adapter = JellyfinSourceAdapter(sourceID: source.id, config: config)
             registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
         case .nas(let config):
             let adapter = NASSourceAdapter(sourceID: source.id, config: config)
