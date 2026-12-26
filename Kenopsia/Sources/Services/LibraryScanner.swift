@@ -8,6 +8,10 @@ actor LibraryScanner {
     // MARK: - State
     private(set) var isScanning = false
     private(set) var progress: ScanProgress = .idle
+    /// False when part of the folder couldn't be listed, so missing songs may still exist.
+    private(set) var sawEverything = true
+    /// How many files the last scan had to open.
+    private(set) var filesRead = 0
 
     // MARK: - Dependencies
     private let metadataReader: MetadataReader
@@ -31,6 +35,8 @@ actor LibraryScanner {
     func scan(source: MusicSource, urls: [URL]) async -> [Track] {
         guard !isScanning else { return [] }
         isScanning = true
+        sawEverything = true
+        filesRead = 0
 
         // Recursively expand any folder URLs to individual audio file URLs
         var fileURLs: [(file: URL, root: URL)] = []
@@ -48,6 +54,7 @@ actor LibraryScanner {
                         // Permission failures and unreachable network paths surface here.
                         // Log and continue so a single bad subtree does not abort the scan.
                         print("LibraryScanner: enumeration error at \(failedURL.path): \(error.localizedDescription)")
+                        self.sawEverything = false
                         return true
                     }
                 )
@@ -65,17 +72,58 @@ actor LibraryScanner {
             }
         }
 
-        progress = .scanning(scanned: 0, total: fileURLs.count)
+        // Files that look the same as last time keep their library entry; only new and
+        // changed files are opened.
+        var index = ScanIndex.load(for: source.id)
+        let known = await store.localTracks(from: source.id)
+        var allTracks: [Track] = []
         var newTracks: [Track] = []
-        for (i, entry) in fileURLs.enumerated() {
-            guard !Task.isCancelled else { break }
-            progress = .scanning(scanned: i + 1, total: fileURLs.count)
-            if let track = await readTrack(url: entry.file, root: entry.root, sourceID: source.id) {
-                newTracks.append(track)
+        var toRead: [(file: URL, root: URL, path: String, stamp: ScanIndex.Stamp?)] = []
+        for entry in fileURLs {
+            let path = entry.file.resolvingSymlinksInPath().path
+            let stamp = CloudFileDownloader.needsDownload(entry.file) ? nil : ScanIndex.stamp(of: entry.file)
+            if let stamp, index.stamps[path] == stamp, var track = known[path], track.durationSeconds > 0 {
+                // A cover may have been put in the folder since.
+                if track.artworkCacheKey == nil, let key = resolveArtwork(for: entry.file, embeddedData: nil) {
+                    track.artworkCacheKey = key
+                    newTracks.append(track)
+                }
+                allTracks.append(track)
+            } else {
+                toRead.append((entry.file, entry.root, path, stamp))
             }
         }
 
-        await store.merge(tracks: newTracks, from: source.id)
+        progress = .scanning(scanned: allTracks.count, total: fileURLs.count)
+        let listedPaths = Set(allTracks.map(\.uri.stableKey) + toRead.map { TrackURI.localFile(path: $0.path).stableKey })
+        await withTaskGroup(of: (Int, Track?).self) { group in
+            var next = 0
+            func startOne() {
+                guard next < toRead.count, !Task.isCancelled else { return }
+                let i = next
+                let entry = toRead[i]
+                next += 1
+                group.addTask { (i, await self.readTrack(url: entry.file, root: entry.root, sourceID: source.id)) }
+            }
+            // A few at a time: most of the wait is for the disk.
+            for _ in 0..<4 { startOne() }
+            for await (i, track) in group {
+                if let track {
+                    newTracks.append(track)
+                    allTracks.append(track)
+                    index.stamps[toRead[i].path] = toRead[i].stamp
+                }
+                filesRead += 1
+                progress = .scanning(scanned: allTracks.count, total: fileURLs.count)
+                startOne()
+            }
+        }
+
+        if !newTracks.isEmpty {
+            await store.merge(tracks: newTracks, from: source.id,
+                              stillPresent: urls.count == 1 && sawEverything && !Task.isCancelled ? listedPaths : nil)
+        }
+        index.save(for: source.id)
 
         // For tracks with no embedded/folder art, kick off online fetches in the background.
         // Group by album so we only fire one request per album, not one per track.
@@ -94,7 +142,7 @@ actor LibraryScanner {
 
         progress = .idle
         isScanning = false
-        return newTracks
+        return allTracks
     }
 
     // MARK: - Private

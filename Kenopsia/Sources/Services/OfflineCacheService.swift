@@ -60,7 +60,7 @@ actor OfflineCacheService {
         do {
             // A file already on the device needs no copy. For an iCloud Drive file,
             // asking for its URL is what downloads it.
-            let remoteURL = try await resolver.localURL(for: track)
+            let remoteURL = try await resolver.localURL(for: track, original: true)
             if remoteURL.isFileURL { return }
             // Radio never ends, so it can't be saved.
             if case .webRadio = track.uri { return }
@@ -76,7 +76,8 @@ actor OfflineCacheService {
             try await RemoteFileFetcher.download(
                 from: remoteURL,
                 session: await resolver.downloadSession(for: track),
-                to: dest
+                to: dest,
+                cellular: MobileData.setting == .original
             )
             cachedTrackIDs.insert(track.id)
             persistCachedIDs()

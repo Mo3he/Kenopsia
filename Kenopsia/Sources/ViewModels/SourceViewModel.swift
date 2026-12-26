@@ -106,6 +106,7 @@ final class SourceViewModel: ObservableObject {
             Task { await OfflineCacheService.shared.unpinSource(sourceID: sourceID) }
         }
         sources.removeAll { $0.id == sourceID }
+        ScanIndex.delete(for: sourceID)
         LibraryStore.shared.removeTracks(from: sourceID)
         save()
     }
@@ -157,6 +158,7 @@ final class SourceViewModel: ObservableObject {
                     let rootReachable = FileManager.default.fileExists(atPath: scopeURL.path)
                     let scanner = LibraryScanner(store: LibraryStore.shared)
                     tracks = await scanner.scan(source: source, urls: [scopeURL])
+                    let complete = await scanner.sawEverything
                     // LibraryScanner.scan() calls store.merge() internally before returning.
                     // If the source was deleted while the scan was running, undo that merge now.
                     if !self.sources.contains(where: { $0.id == source.id }) {
@@ -165,7 +167,7 @@ final class SourceViewModel: ObservableObject {
                     }
                     // A cancelled scan only saw some of the files; don't remove the rest.
                     try Task.checkCancellation()
-                    self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable)
+                    self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable && complete)
                     guard rootReachable else {
                         fail("Can't open the folder. Choose it again.")
                         return
@@ -213,12 +215,13 @@ final class SourceViewModel: ObservableObject {
                         let rootReachable = FileManager.default.fileExists(atPath: scopeURL.path)
                         let scanner = LibraryScanner(store: LibraryStore.shared)
                         tracks = await scanner.scan(source: source, urls: [scopeURL])
+                    let complete = await scanner.sawEverything
                         if !self.sources.contains(where: { $0.id == source.id }) {
                             LibraryStore.shared.removeTracks(from: source.id)
                             return
                         }
                         try Task.checkCancellation()
-                        self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable)
+                        self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable && complete)
                     }
 
                 case .webRadio(let cfg):
@@ -292,6 +295,20 @@ final class SourceViewModel: ObservableObject {
         }
         scanTasks[source.id] = task
     }
+
+    /// Looks for new, changed and removed songs in the folders that have "Watch for Changes"
+    /// on. Files can only change while the user is elsewhere, so this runs whenever the app
+    /// comes to the front.
+    func checkForChanges() {
+        for source in sources where source.isEnabled && scanTasks[source.id] == nil {
+            if case .local(let cfg) = source.config, cfg.bookmarkData != nil, cfg.watchForChanges {
+                scan(source: source)
+            }
+        }
+    }
+
+    /// The built-in source that owns uploaded files and files opened from other apps.
+    var uploadSource: MusicSource? { sources.first { $0.kind == .wifiTransfer } }
 
     // MARK: - Wi-Fi Transfer
     func startWiFiTransfer() {

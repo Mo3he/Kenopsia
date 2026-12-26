@@ -28,11 +28,26 @@ final class LibraryStore: ObservableObject {
     // MARK: - Mutations
     /// Merge a batch of newly scanned tracks from a source.
     /// Existing tracks with the same URI path are updated in-place; new ones are inserted.
-    func merge(tracks newTracks: [Track], from sourceID: MusicSourceID) {
+    /// `stillPresent` is given by a complete folder scan: the keys of every file in it. A file
+    /// that turns up in a new place while an entry with the same folder and name has lost its
+    /// own is the same song moved (iOS can move the app's folders in an update), so it keeps
+    /// its favourites, play counts and place in playlists.
+    func merge(tracks newTracks: [Track], from sourceID: MusicSourceID, stillPresent: Set<String>? = nil) {
         // Build a URI-keyed lookup of existing tracks for this source so rescans update rather than duplicate.
         var byURI: [String: UUID] = [:]
         for (id, track) in tracks where track.source == sourceID {
             byURI[track.uri.stableKey] = id
+        }
+        if let stillPresent {
+            var lost: [String: [UUID]] = [:]
+            for (key, id) in byURI where !stillPresent.contains(key) {
+                if let tail = tracks[id]?.uri.localPathTail { lost[tail, default: []].append(id) }
+            }
+            let arrivals = Dictionary(grouping: newTracks.filter { byURI[$0.uri.stableKey] == nil }) { $0.uri.localPathTail }
+            for (tail, moved) in arrivals where moved.count == 1 {
+                guard let tail, let ids = lost[tail], ids.count == 1 else { continue }
+                byURI[moved[0].uri.stableKey] = ids[0]
+            }
         }
         for var track in newTracks {
             if let existingID = byURI[track.uri.stableKey] {
@@ -40,7 +55,10 @@ final class LibraryStore: ObservableObject {
                 if let existing = tracks[existingID] {
                     // A scan can only guess at cloud files (duration 0). Once a track has been
                     // played its real tags are known, so don't replace them with the guess.
-                    if track.durationSeconds <= 0, existing.durationSeconds > 0 { continue }
+                    if track.durationSeconds <= 0, existing.durationSeconds > 0 {
+                        if existing.uri != track.uri { tracks[existingID]?.uri = track.uri }
+                        continue
+                    }
                     track = Track(
                         id: existingID,
                         title: track.title, artist: track.artist, albumArtist: track.albumArtist,
@@ -68,6 +86,15 @@ final class LibraryStore: ObservableObject {
         rebuildDerivedCollections()
         save()
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
+    }
+
+    /// The local files of a source by path, for a scan to compare with.
+    func localTracks(from sourceID: MusicSourceID) -> [String: Track] {
+        var result: [String: Track] = [:]
+        for track in tracks.values where track.source == sourceID {
+            if case .localFile(let path) = track.uri { result[path] = track }
+        }
+        return result
     }
 
     func update(track: Track) {
@@ -196,8 +223,14 @@ final class LibraryStore: ObservableObject {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let payload = try? decoder.decode(StoragePayload.self, from: data) else { return }
+        guard let data = try? Data(contentsOf: storageURL) else { return }
+        guard let payload = try? decoder.decode(StoragePayload.self, from: data) else {
+            // Never lose a library that can't be read: the next save would replace it.
+            let copy = storageURL.deletingLastPathComponent().appendingPathComponent("library-unreadable.json")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: storageURL, to: copy)
+            return
+        }
         tracks = Dictionary(uniqueKeysWithValues: payload.tracks.map { ($0.id, $0) })
         playlists = Dictionary(uniqueKeysWithValues: payload.playlists.map { ($0.id, $0) })
         rebuildDerivedCollections()
@@ -206,4 +239,8 @@ final class LibraryStore: ObservableObject {
 
 extension Notification.Name {
     static let libraryDidChange = Notification.Name("net.mohome.kenopsia.libraryDidChange")
+    /// The user turned a heart on or off. `object` is the Track.
+    static let favouriteDidChange = Notification.Name("net.mohome.kenopsia.favouriteDidChange")
+    /// The user made, changed or deleted a playlist. `object` is the Playlist.
+    static let playlistDidChange = Notification.Name("net.mohome.kenopsia.playlistDidChange")
 }

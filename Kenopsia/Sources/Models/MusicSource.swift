@@ -90,6 +90,8 @@ struct LocalSourceConfig: Codable, Equatable {
     /// Bookmark data for security-scoped access to a user-chosen folder.
     var bookmarkData: Data?
     var watchForChanges: Bool = true
+
+    static let watchExplanation = "Looks for new, changed and removed songs each time you open Kenopsia."
 }
 
 struct NASSourceConfig: Codable, Equatable {

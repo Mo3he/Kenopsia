@@ -26,13 +26,24 @@ enum RemoteFileFetcher {
     /// File extension for a downloaded track. Subsonic URLs end in `stream.view`, which
     /// AVAudioFile can't use as a type hint, so only trust extensions we recognise.
     static func fileExtension(for url: URL, format: AudioFormat) -> String {
-        AudioFormat(fileExtension: url.pathExtension) != nil ? url.pathExtension : format.fileExtension
+        // A server asked for a smaller MP3 sends one whatever the original was.
+        if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+            .contains(URLQueryItem(name: "format", value: "mp3")) == true { return "mp3" }
+        return AudioFormat(fileExtension: url.pathExtension) != nil ? url.pathExtension : format.fileExtension
     }
 
     /// Downloads `url` to `destination`, replacing anything already there.
     /// Throws a `SourceError` when the server answered but not with audio.
-    static func download(from url: URL, session: URLSession, to destination: URL) async throws {
-        let (tempURL, response) = try await session.download(for: request(for: url))
+    /// With `cellular` false, fails rather than use mobile data.
+    static func download(from url: URL, session: URLSession, to destination: URL, cellular: Bool = true) async throws {
+        var request = request(for: url)
+        request.allowsCellularAccess = cellular
+        let tempURL: URL, response: URLResponse
+        do {
+            (tempURL, response) = try await session.download(for: request)
+        } catch let error as URLError where !cellular && NetworkStatus.shared.isCellular && error.code != .cancelled {
+            throw SourceError.wifiOnly
+        }
         do {
             try validate(response: response, fileURL: tempURL)
             try? FileManager.default.removeItem(at: destination)

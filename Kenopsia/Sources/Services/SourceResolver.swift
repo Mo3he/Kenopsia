@@ -18,7 +18,9 @@ actor SourceResolver {
         adapters[sourceID]
     }
 
-    func localURL(for track: Track) async throws -> URL {
+    /// `original` asks for the untouched file even when the user wants smaller ones on
+    /// mobile data: offline copies are kept, so they should be the real thing.
+    func localURL(for track: Track, original: Bool = false) async throws -> URL {
         // Check offline cache first — works for any source type
         if let cachedURL = await OfflineCacheService.shared.localURL(for: track) {
             return cachedURL
@@ -54,7 +56,7 @@ actor SourceResolver {
             guard let adapter = adapters[MusicSourceID(serverID)] as? SubsonicSourceAdapter else {
                 throw SourceError.adapterNotFound
             }
-            return try await adapter.streamURL(for: trackID)
+            return try await adapter.streamURL(for: trackID, maxBitrate: original ? nil : MobileData.maxBitrateNow)
 
         case .cloudFile(let provider, let fileID):
             // Ask the source the track came from. With two accounts of the same
@@ -96,6 +98,8 @@ enum SourceError: Error, Equatable {
     case cloudDownloadFailed
     /// An iCloud Drive source that has no folder yet.
     case noCloudFolder
+    /// On mobile data, and the user only wants downloads on Wi-Fi.
+    case wifiOnly
     /// Sentinel: Apple Music tracks have no local URL; PlaybackService handles them via ApplicationMusicPlayer.
     case appleMusicTrack
 }
@@ -120,6 +124,8 @@ extension SourceError: LocalizedError {
             "The file couldn't be downloaded. Check your connection and that iCloud Drive is on."
         case .noCloudFolder:
             "Choose your music folder in iCloud Drive first."
+        case .wifiOnly:
+            "You're on mobile data, and Kenopsia is set to download on Wi-Fi only. You can change this in Settings."
         case .appleMusicTrack:
             "This track can only be played by Apple Music."
         }
@@ -212,13 +218,14 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
         return tracks
     }
 
-    func streamURL(for trackID: String) async throws -> URL {
+    /// `maxBitrate` in kbps asks the server for a smaller MP3; nil is the original file.
+    func streamURL(for trackID: String, maxBitrate: Int? = nil) async throws -> URL {
         let (salt, token) = try makeAuthTokens()
         var comps = subsonicComponents(restPath: "/rest/stream.view")
         comps.queryItems = authQueryItems(salt: salt, token: token) + [
             URLQueryItem(name: "id",           value: trackID),
-            URLQueryItem(name: "maxBitRate",   value: "0"),    // 0 = original quality
-            URLQueryItem(name: "format",       value: "raw")
+            URLQueryItem(name: "maxBitRate",   value: "\(maxBitrate ?? 0)"),    // 0 = original quality
+            URLQueryItem(name: "format",       value: maxBitrate == nil ? "raw" : "mp3")
         ]
         guard let url = comps.url else { throw SourceError.networkUnavailable }
         return url
@@ -852,7 +859,9 @@ actor SimpleHTTPServer {
             }
             guard let headerStr = String(data: headerData, encoding: .utf8),
                   let filenameRange = headerStr.range(of: "filename=\"") else { continue }
-            let filename = String(headerStr[filenameRange.upperBound...].prefix(while: { $0 != "\"" }))
+            // Only the name: a path such as "../x.mp3" must not leave the folder.
+            let sent = String(headerStr[filenameRange.upperBound...].prefix(while: { $0 != "\"" }))
+            let filename = (sent as NSString).lastPathComponent
             let ext = URL(fileURLWithPath: filename).pathExtension
             guard !filename.isEmpty,
                   AudioFormat(fileExtension: ext) != nil else { continue }

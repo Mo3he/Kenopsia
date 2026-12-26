@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("appearanceMode")    var appearanceMode = "system"
     @AppStorage("accentColorHex")    var accentColorHex = "00D9E6"
     @AppStorage("vuMeterEnabled")    var vuMeterEnabled = true
+    @AppStorage(MobileData.settingKey) var mobileData = MobileData.original
 
     private var accentColorBinding: Binding<Color> {
         Binding(
@@ -67,6 +68,12 @@ struct SettingsView: View {
                         Text("Album").tag("album")
                     }
                 }
+
+                Section {
+                    Picker("On Mobile Data", selection: $mobileData) {
+                        ForEach(MobileData.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                } header: { Text("Mobile Data") } footer: { Text(mobileData.explanation) }
 
                 Section("Scrobbling") {
                     Toggle("Last.fm", isOn: $lastFmEnabled)

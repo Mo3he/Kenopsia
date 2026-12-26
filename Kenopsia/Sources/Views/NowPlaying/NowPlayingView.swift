@@ -132,6 +132,7 @@ struct NowPlayingView: View {
             Text("NOW PLAYING")
                 .foregroundStyle(.white.opacity(0.75))
             Spacer()
+            SleepTimerMenu()
         }
         .font(.system(size: 12, weight: .bold))
         .tracking(1.5)
@@ -438,6 +439,49 @@ struct NowPlayingView: View {
     private func formatTime(_ seconds: Double) -> String {
         let s = Int(seconds)
         return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+// MARK: - SleepTimerMenu
+/// A moon button; while the timer runs it shows how long is left.
+struct SleepTimerMenu: View {
+    @EnvironmentObject var player: PlayerViewModel
+    @Environment(\.kAccent) var accent
+
+    var body: some View {
+        Menu {
+            Section("Stop Playing") {
+                ForEach([15, 30, 45, 60], id: \.self) { minutes in
+                    Button("In \(minutes) Minutes") {
+                        player.setSleepTimer(.at(.now.addingTimeInterval(Double(minutes) * 60)))
+                    }
+                }
+                Button("At End of Song") { player.setSleepTimer(.endOfSong) }
+            }
+            if player.sleepTimer != nil {
+                Button("Turn Off Timer", systemImage: "xmark", role: .destructive) { player.setSleepTimer(nil) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                switch player.sleepTimer {
+                case .at(let date):
+                    Text(timerInterval: min(.now, date)...date, countsDown: true)
+                        .monospacedDigit()
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 62, alignment: .trailing)
+                case .endOfSong:
+                    Text("END OF SONG")
+                case nil:
+                    EmptyView()
+                }
+                Image(systemName: player.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill")
+                    .font(.system(size: 16))
+            }
+            .foregroundStyle(player.sleepTimer == nil ? Color.white.opacity(0.6) : accent)
+            .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Sleep Timer")
     }
 }
 

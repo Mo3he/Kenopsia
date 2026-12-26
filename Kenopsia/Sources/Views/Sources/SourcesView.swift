@@ -212,7 +212,10 @@ struct SourceDetailView: View {
             guard case .success(let urls) = result, let url = urls.first else { return }
             _ = url.startAccessingSecurityScopedResource()
             if let bookmark = try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) {
-                source.config = .local(LocalSourceConfig(bookmarkData: bookmark))
+                var cfg = LocalSourceConfig()
+                if case .local(let old) = source.config { cfg = old }
+                cfg.bookmarkData = bookmark
+                source.config = .local(cfg)
                 sources.update(source: source)
                 isScanningNow = true
                 sources.scan(source: source) { result in
@@ -227,7 +230,7 @@ struct SourceDetailView: View {
     private var configSection: some View {
         switch source.config {
         case .local(let cfg):
-            Section("Folder") {
+            Section {
                 if cfg.bookmarkData != nil {
                     Label("Folder selected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 } else {
@@ -238,7 +241,7 @@ struct SourceDetailView: View {
                     get: { guard case .local(let c) = source.config else { return true }; return c.watchForChanges },
                     set: { v in guard case .local(var c) = source.config else { return }; c.watchForChanges = v; source.config = .local(c) }
                 ))
-            }
+            } header: { Text("Folder") } footer: { Text(LocalSourceConfig.watchExplanation) }
         case .subsonic:
             Section("Server") {
                 TextField("https://music.example.com", text: subsonicURLBinding)
@@ -579,7 +582,7 @@ struct AddSourceConfigView: View {
     private var configFields: some View {
         switch kind {
         case .local:
-            Section("Folder") {
+            Section {
                 if localBookmark != nil {
                     Label(localFolderName.isEmpty ? "Folder selected" : localFolderName,
                           systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -588,7 +591,7 @@ struct AddSourceConfigView: View {
                     pickFolder(for: .local)
                 }
                 Toggle("Watch for Changes", isOn: $watchForChanges)
-            }
+            } header: { Text("Folder") } footer: { Text(LocalSourceConfig.watchExplanation) }
 
         case .subsonic:
             Section("Server") {

@@ -23,6 +23,7 @@ targets:
     sources:
       - path: Kenopsia/Sources
       - path: Shared
+      - path: WidgetShared
       - path: Kenopsia/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Kenopsia/Resources/Assets.xcassets
@@ -105,12 +106,15 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: KenopsiaWidget/Sources
+      - path: WidgetShared
     resources:
       - path: KenopsiaWidget/Resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: net.mohome.kenopsia.widget
         INFOPLIST_FILE: KenopsiaWidget/Info.plist
+        # Lets WidgetShared leave out the parts that need the app's player.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET"
         GENERATE_INFOPLIST_FILE: "NO"
         SWIFT_VERSION: 5.10
         TARGETED_DEVICE_FAMILY: "1,2"

@@ -1,4 +1,5 @@
 import AVFoundation
+import WidgetKit
 import CoreMedia
 import MediaPlayer
 import MusicKit
@@ -103,6 +104,11 @@ final class PlaybackService: ObservableObject {
     /// Downloads in progress, so play and pre-scheduling share one instead of racing.
     private var downloads: [Track.ID: Task<URL, Error>] = [:]
 
+    /// When playback stops by itself.
+    enum SleepTimer: Equatable { case at(Date), endOfSong }
+    @Published private(set) var sleepTimer: SleepTimer?
+    private var sleepTask: Task<Void, Never>?
+
     // MARK: - Init
     init(
         engine: AudioEngine = AudioEngine(),
@@ -167,6 +173,18 @@ final class PlaybackService: ObservableObject {
             .sink { [weak self] _ in
                 self?.writeStateToAppGroupNow()
                 self?.refreshStagedTrack()
+            }
+            .store(in: &cancellables)
+
+        // The widget draws what was last saved, and only when it is told to.
+        $state
+            .map { [$0.status.rawValue, $0.nowPlayingTitle, $0.nowPlayingArtist, $0.nowPlayingArtworkCacheKey ?? ""] }
+            .removeDuplicates()
+            .dropFirst()
+            .debounce(for: .seconds(0.3), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.writeStateToAppGroupNow()
+                WidgetCenter.shared.reloadAllTimelines()
             }
             .store(in: &cancellables)
 
@@ -262,6 +280,57 @@ final class PlaybackService: ObservableObject {
         }
     }
 
+    /// For buttons outside the app: with nothing in the queue, plays the whole library shuffled.
+    func togglePlayPauseOrShuffle() {
+        guard queue.currentTrack == nil else { return togglePlayPause() }
+        let songs = Array(LibraryStore.shared.tracks.values)
+        if !songs.isEmpty { replace(with: songs.shuffled()) }
+    }
+
+    // MARK: - Sleep timer
+    /// Stops the music after some minutes, or at the end of the current song. Nil turns it off.
+    func setSleepTimer(_ timer: SleepTimer?) {
+        let waitedForSong = sleepTimer == .endOfSong
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimer = timer
+        switch timer {
+        case .at(let date):
+            sleepTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                await self?.fallAsleep()
+            }
+        case .endOfSong:
+            // The next song must not be ready to take over.
+            staged = nil
+            if !isCrossfading { engine.clearStaging() }
+        case nil:
+            break
+        }
+        if waitedForSong, timer != .endOfSong { refreshStagedTrack() }
+    }
+
+    /// Turns the sound down over a few seconds, then pauses.
+    private func fallAsleep() async {
+        let volume = state.volume
+        if state.status == .playing, !currentPathIsCast, !currentPathIsAppleMusic {
+            for step in stride(from: 19, through: 0, by: -1) {
+                engine.volume = volume * Float(step) / 20
+                streamPlayer.volume = volume * Float(step) / 20
+                try? await Task.sleep(for: .milliseconds(250))
+                if Task.isCancelled { break }
+            }
+        }
+        if !Task.isCancelled {
+            if state.status == .playing || state.status == .buffering { pause() }
+            sleepTimer = nil
+            sleepTask = nil
+        }
+        engine.volume = volume
+        streamPlayer.volume = volume
+    }
+
     func next() {
         guard let index = queue.skipIndex else {
             stop()
@@ -342,10 +411,16 @@ final class PlaybackService: ObservableObject {
     /// Preserves shuffle order and queue state.
     /// Heart on or off, for the current song unless another is given.
     func toggleFavourite(track: Track? = nil) {
-        guard let track = track ?? queue.currentTrack,
-              let idx = queue.tracks.firstIndex(where: { $0.id == track.id }) else { return }
-        queue.tracks[idx].isFavourited.toggle()
-        LibraryStore.shared.update(track: queue.tracks[idx])
+        guard let track = track ?? queue.currentTrack else { return }
+        let store = LibraryStore.shared
+        // The library's copy has the latest play counts; the queue's may be older.
+        let on = !(store.tracks[track.id] ?? track).isFavourited
+        for i in queue.tracks.indices where queue.tracks[i].id == track.id { queue.tracks[i].isFavourited = on }
+        if var song = store.tracks[track.id] {
+            song.isFavourited = on
+            store.update(track: song)
+            NotificationCenter.default.post(name: .favouriteDidChange, object: song)
+        }
     }
 
     func skipTo(index: Int) {
@@ -437,7 +512,8 @@ final class PlaybackService: ObservableObject {
         let session = await sourceResolver.downloadSession(for: track)
         if let running = downloads[track.id] { return try await running.value }
         let task = Task.detached(priority: .userInitiated) {
-            try await RemoteFileFetcher.download(from: url, session: session, to: tempURL)
+            try await RemoteFileFetcher.download(from: url, session: session, to: tempURL,
+                                                 cellular: MobileData.setting != .wifiOnly)
             return tempURL
         }
         downloads[track.id] = task
@@ -662,7 +738,7 @@ final class PlaybackService: ObservableObject {
 
     /// Re-stages the next track after the queue, shuffle or repeat setting has changed.
     private func refreshStagedTrack() {
-        guard !isResolving, !needsFullStart, !isCrossfading,
+        guard !isResolving, !needsFullStart, !isCrossfading, sleepTimer != .endOfSong,
               !currentPathIsStream, !currentPathIsAppleMusic, !currentPathIsCast,
               activeFileURL != nil,
               state.status == .playing || state.status == .paused else { return }
@@ -848,7 +924,8 @@ final class PlaybackService: ObservableObject {
         // The download can take a while. Leave the players alone if playback has stopped or
         // is starting another song, or if a crossfade is running: the staging player is then
         // the one fading out, and onCrossfadeCompleted stages the next track afterwards.
-        guard activeFileURL != nil, !isResolving, !isCrossfading, staged?.trackID != track.id else { return }
+        guard activeFileURL != nil, !isResolving, !isCrossfading, staged?.trackID != track.id,
+              sleepTimer != .endOfSong else { return }
         // Only schedule if we're still on the engine path and the track we're
         // pre-scheduling for is still the actual next track. If a transition
         // happened while we were resolving the URL, the player slots have
@@ -1014,6 +1091,11 @@ final class PlaybackService: ObservableObject {
         if let track = queue.currentTrack {
             statsStore.record(played: track)
         }
+        if sleepTimer == .endOfSong {
+            setSleepTimer(nil)
+            stopAtNextSong()
+            return
+        }
         // Repeat One takes the same route: its "next" track is itself. Restarting it with
         // play() cut off the last seconds whenever crossfade was on.
         if queue.nextIndex != nil {
@@ -1101,6 +1183,38 @@ final class PlaybackService: ObservableObject {
             state.status = .stopped
             stopPositionTimer()
         }
+    }
+
+    /// Leaves the next song ready to play from its start, without playing it.
+    private func stopAtNextSong() {
+        engine.stopPlayers()
+        stopStreamPlayer()
+        stopMusicPlayer()
+        if currentPathIsCast { ChromecastService.shared.pause() }
+        stopPositionTimer()
+        if queue.nextIndex != nil { queue.moveToNext() }
+        guard let track = queue.currentTrack else { return }
+        activeFileURL = nil
+        needsFullStart = true
+        staged = nil
+        isCrossfading = false
+        show(track, pausedAt: 0)
+        updateNowPlayingPlaybackRate(0)
+        writeStateToAppGroupNow()
+    }
+
+    /// Shows a song that isn't loaded as paused.
+    private func show(_ track: Track, pausedAt seconds: Double) {
+        var new = state
+        new.status = .paused
+        new.currentTrackID = track.id
+        new.positionSeconds = seconds
+        new.durationSeconds = track.durationSeconds
+        new.nowPlayingTitle = track.title
+        new.nowPlayingArtist = track.artist
+        new.nowPlayingAlbum = track.album
+        new.nowPlayingArtworkCacheKey = track.artworkCacheKey
+        state = new
     }
 
     /// Called when the AudioEngine already performed a gapless player swap in its
@@ -1527,6 +1641,16 @@ final class PlaybackService: ObservableObject {
         // Replace the entire queue object with the decoded one to preserve
         // shuffledOrder and all other internal state exactly as persisted.
         queue.restore(from: savedQueue)
+
+        // Show the song that was on, paused where it was, so one tap carries on.
+        guard let track = queue.currentTrack,
+              let stateData = defaults?.data(forKey: "playerState"),
+              let old = try? JSONDecoder().decode(PlayerState.self, from: stateData),
+              old.status != .stopped, old.currentTrackID == track.id else { return }
+        let live = track.durationSeconds <= 0 && old.durationSeconds <= 0
+        needsFullStart = true
+        show(track, pausedAt: live ? 0 : old.positionSeconds)
+        if track.durationSeconds <= 0 { state.durationSeconds = old.durationSeconds }
     }
 
     // MARK: - Demo / screenshot support

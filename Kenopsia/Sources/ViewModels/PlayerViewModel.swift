@@ -13,6 +13,7 @@ final class PlayerViewModel: ObservableObject {
     @Published var eqPreset: EQPreset = .flat
     /// Why the current track couldn't be played, or nil.
     @Published var playbackError: String?
+    @Published var sleepTimer: PlaybackService.SleepTimer?
     @Published var showingNowPlaying = false
     @Published var showingQueue = false
 
@@ -36,6 +37,8 @@ final class PlayerViewModel: ObservableObject {
     func toggleFavourite(track: Track?) {
         playback.toggleFavourite(track: track)
     }
+
+    func setSleepTimer(_ timer: PlaybackService.SleepTimer?) { playback.setSleepTimer(timer) }
 
     var meterLevels: [Float] { playback.meterLevels }
 
@@ -69,6 +72,7 @@ final class PlayerViewModel: ObservableObject {
         playback.$queue.assign(to: &$queue)
         playback.$currentLyrics.assign(to: &$lyrics)
         playback.$playbackError.assign(to: &$playbackError)
+        playback.$sleepTimer.assign(to: &$sleepTimer)
         playback.$currentEQPreset.assign(to: &$eqPreset)
         // Queue is a class; its internal @Published properties don't propagate through
         // our @Published var queue wrapper. Forward its objectWillChange so SwiftUI

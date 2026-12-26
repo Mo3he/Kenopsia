@@ -1,25 +1,13 @@
 import SwiftUI
 import WatchConnectivity
 
-// MARK: - Darwin notification callback
-// Global C-compatible function invoked by CFNotificationCenter when the widget's
-// TogglePlayPauseIntent posts "net.mohome.kenopsia.widget.togglePlayPause".
-// Using a top-level function satisfies @convention(c) without capturing context.
-private func widgetPlayPauseCallback(
-    _ center: CFNotificationCenter?,
-    _ observer: UnsafeMutableRawPointer?,
-    _ name: CFNotificationName?,
-    _ object: UnsafeRawPointer?,
-    _ userInfo: CFDictionary?
-) {
-    Task { @MainActor in PlaybackService.shared.togglePlayPause() }
-}
-
 @main
 struct KenopsiaApp: App {
     @StateObject private var player = PlayerViewModel()
     @StateObject private var library = LibraryViewModel()
     @StateObject private var sources: SourceViewModel
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var openMessage: FileOpener.Message?
     @AppStorage("hasLaunchedBefore") private var hasLaunchedBefore = false
 
     init() {
@@ -56,7 +44,15 @@ struct KenopsiaApp: App {
                         .environmentObject(player)
                         .interactiveDismissDisabled()
                 }
-                .task { registerWidgetNotifications() }
+                .onOpenURL { url in
+                    Task { openMessage = await FileOpener.open(url, sources: sources) }
+                }
+                .alert(openMessage?.title ?? "", isPresented: Binding(
+                    get: { openMessage != nil }, set: { if !$0 { openMessage = nil } }
+                )) {} message: { Text(openMessage?.text ?? "") }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active { sources.checkForChanges() }
+                }
                 .task { await activateDemoModeIfNeeded() }
         }
     }
@@ -69,16 +65,5 @@ struct KenopsiaApp: App {
         try? await Task.sleep(for: .milliseconds(300))
         DemoDataProvider.load()
 #endif
-    }
-
-    private func registerWidgetNotifications() {
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            nil,
-            widgetPlayPauseCallback,
-            "net.mohome.kenopsia.widget.togglePlayPause" as CFString,
-            nil,
-            .deliverImmediately
-        )
     }
 }

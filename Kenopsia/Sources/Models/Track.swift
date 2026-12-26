@@ -174,6 +174,14 @@ enum TrackURI: Hashable, Codable {
     }
 }
 
+extension TrackURI {
+    /// Last two folders and the file name of a local file, to recognise it after a move.
+    var localPathTail: String? {
+        guard case .localFile(let path) = self else { return nil }
+        return path.split(separator: "/").suffix(3).joined(separator: "/")
+    }
+}
+
 // MARK: - AudioFormat
 enum AudioFormat: String, Codable, CaseIterable {
     // Lossless

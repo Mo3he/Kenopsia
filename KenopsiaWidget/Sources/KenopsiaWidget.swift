@@ -2,24 +2,6 @@ import WidgetKit
 import SwiftUI
 import AppIntents
 
-// MARK: - Play/Pause AppIntent
-/// Sends a Darwin notification to the main app to toggle play/pause.
-/// The main app registers for this notification in KenopsiaApp and calls
-/// PlaybackService.shared.togglePlayPause() without bringing itself to the foreground.
-struct TogglePlayPauseIntent: AppIntent {
-    static var title: LocalizedStringResource = "Toggle Play/Pause"
-    static var isDiscoverable: Bool = false
-
-    func perform() async throws -> some IntentResult {
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName("net.mohome.kenopsia.widget.togglePlayPause" as CFString),
-            nil, nil, true
-        )
-        return .result()
-    }
-}
-
 // MARK: - NowPlayingEntry
 struct NowPlayingEntry: TimelineEntry {
     let date: Date
@@ -58,9 +40,8 @@ struct NowPlayingProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<NowPlayingEntry>) -> Void) {
         let entry = readEntry()
-        // Refresh every 30 seconds to keep progress roughly in sync
-        let next = Calendar.current.date(byAdding: .second, value: 30, to: entry.date)!
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        // The app asks for a new timeline whenever the song or its state changes.
+        completion(Timeline(entries: [entry], policy: .never))
     }
 
     private func readEntry() -> NowPlayingEntry {
@@ -145,10 +126,13 @@ struct SmallNowPlayingView: View {
                 .lineLimit(1)
             Button(intent: TogglePlayPauseIntent()) {
                 Image(systemName: entry.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.caption)
+                    .font(.body)
                     .foregroundStyle(Color.kenopsiaAccent)
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(entry.isPlaying ? "Pause" : "Play")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -163,10 +147,12 @@ struct MediumNowPlayingView: View {
             ArtworkImageView(data: entry.artworkData, size: 80)
             VStack(alignment: .leading, spacing: 4) {
                 Spacer()
-                Text(entry.isPlaying ? "Now Playing" : "Paused")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                if !entry.artist.isEmpty {
+                    Text(entry.isPlaying ? "Now Playing" : "Paused")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                }
                 Text(entry.title)
                     .font(.subheadline.bold())
                     .lineLimit(2)
@@ -177,11 +163,18 @@ struct MediumNowPlayingView: View {
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button(intent: TogglePlayPauseIntent()) {
-                    Image(systemName: entry.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(Color.kenopsiaAccent)
+                HStack(spacing: 20) {
+                    Button(intent: TogglePlayPauseIntent()) {
+                        Image(systemName: entry.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                            .font(.title)
+                    }
+                    .accessibilityLabel(entry.isPlaying ? "Pause" : "Play")
+                    Button(intent: NextTrackIntent()) {
+                        Image(systemName: "forward.fill").font(.title3)
+                    }
+                    .accessibilityLabel("Next Song")
                 }
+                .foregroundStyle(Color.kenopsiaAccent)
                 .buttonStyle(.plain)
             }
         }
