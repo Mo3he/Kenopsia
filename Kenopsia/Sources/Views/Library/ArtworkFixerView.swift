@@ -14,7 +14,6 @@ struct ArtworkFixerView: View {
     @State private var fixProgress: Double = 0
     @State private var fixStatus: String = ""
     @State private var selectedAlbum: Album?
-    @State private var photoPickerItem: PhotosPickerItem?
 
     private let minResolution: CGFloat = 500
 
@@ -83,47 +82,10 @@ struct ArtworkFixerView: View {
             }
         }
         .sheet(item: $selectedAlbum) { album in
-            manualPickerSheet(for: album)
-        }
-    }
-
-    private func manualPickerSheet(for album: Album) -> some View {
-        NavigationStack {
-            PhotosPicker(
-                selection: $photoPickerItem,
-                matching: .images,
-                photoLibrary: .shared()
-            ) {
-                Label("Choose from Photos", systemImage: "photo.on.rectangle")
-                    .frame(maxWidth: .infinity)
-                    .padding()
-            }
-            .onChange(of: photoPickerItem) {
-                guard let item = photoPickerItem else { return }
-                Task {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        let key = album.artworkCacheKey
-                            ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
-                        ArtworkCache.shared.store(imageData: data, forKey: key)
-                        library.setArtworkCacheKey(key, forAlbumID: album.id)
-                        await scan()
-                    }
-                    photoPickerItem = nil
-                    selectedAlbum = nil
-                }
-            }
-            .navigationTitle(album.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") {
-                        photoPickerItem = nil
-                        selectedAlbum = nil
-                    }
-                }
+            CoverPicker(album: album) {
+                problems.removeAll { $0.album.id == album.id }
             }
         }
-        .presentationDetents([.medium])
     }
 
     // MARK: - Scan
@@ -171,15 +133,28 @@ struct ArtworkFixerView: View {
         guard let idx = problems.firstIndex(where: { $0.id == id }) else { return }
         let album = problems[idx].album
         problems[idx].status = .fetching
-        let success = await ArtworkApplier.fetchAndApply(album: album, library: library)
+        // A small cover stays until there is a bigger one.
+        var width: CGFloat = 0
+        if case .lowResolution(let current, _) = problems[idx].severity { width = CGFloat(current) }
+        let outcome = await ArtworkApplier.fetchAndApply(album: album, library: library, minimumWidth: width)
         if let i = problems.firstIndex(where: { $0.id == id }) {
-            if success {
+            if outcome == .found {
                 problems[i].status = .applied
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 problems.removeAll { $0.id == id }
             } else {
-                problems[i].status = .notFound
+                problems[i].status = outcome == .unavailable ? .unreachable : .notFound
             }
+        }
+    }
+
+    private func fix(_ ids: [UUID]) async {
+        for (i, id) in ids.enumerated() {
+            if let p = problems.first(where: { $0.id == id }) {
+                fixStatus = "\(i + 1) of \(ids.count): \(p.album.title)"
+            }
+            await autoFix(id: id)
+            fixProgress = Double(i + 1) / Double(ids.count)
         }
     }
 
@@ -187,14 +162,10 @@ struct ArtworkFixerView: View {
         isFixingAll = true
         fixProgress = 0
         // Snapshot the IDs so we don't iterate over rows being removed mid-flight.
-        let ids = problems.filter { $0.status == .pending || $0.status == .notFound }.map { $0.id }
-        for (i, id) in ids.enumerated() {
-            if let p = problems.first(where: { $0.id == id }) {
-                fixStatus = "Fetching: \(p.album.title)"
-            }
-            await autoFix(id: id)
-            fixProgress = Double(i + 1) / Double(ids.count)
-        }
+        let ids = problems.filter { [.pending, .notFound, .unreachable].contains($0.status) }.map { $0.id }
+        await fix(ids)
+        // The services are often only busy for a moment.
+        await fix(problems.filter { $0.status == .unreachable }.map { $0.id })
         fixStatus = "Done."
         try? await Task.sleep(nanoseconds: 600_000_000)
         isFixingAll = false
@@ -206,16 +177,34 @@ struct ArtworkFixerView: View {
 /// Shared helper that fetches artwork for an album and stamps the key onto every
 /// track. Used by both ArtworkFixerView and the per-album fix in AlbumDetailView.
 enum ArtworkApplier {
-    /// Returns true if the cache contains artwork for this album after the call.
     @discardableResult
-    static func fetchAndApply(album: Album, library: LibraryViewModel) async -> Bool {
-        let key = album.artworkCacheKey
-            ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
-        await ArtworkFetchService.shared.fetch(artist: album.artist, album: album.title, cacheKey: key)
-        await MainActor.run {
-            library.setArtworkCacheKey(key, forAlbumID: album.id)
+    static func fetchAndApply(album: Album, library: LibraryViewModel,
+                              minimumWidth: CGFloat = 0) async -> ArtworkFetchService.Outcome {
+        let key = key(for: album)
+        // A cover that's there but wrong probably came from the server, so then look elsewhere.
+        let askServer = minimumWidth > 0 || !ArtworkCache.shared.hasArtwork(forKey: key)
+        let source = await MainActor.run {
+            askServer ? album.trackIDs.first.flatMap { library.track(for: $0)?.source } : nil
         }
-        return ArtworkCache.shared.hasArtwork(forKey: key)
+        let outcome = await ArtworkFetchService.shared.fetch(
+            artist: album.artist, album: album.title, cacheKey: key, isUrgent: true,
+            minimumWidth: minimumWidth, source: source)
+        if outcome == .found { await use(key, for: album, library: library) }
+        return outcome
+    }
+
+    static func apply(_ imageData: Data, to album: Album, library: LibraryViewModel) async {
+        let key = key(for: album)
+        ArtworkCache.shared.store(imageData: imageData, forKey: key)
+        await use(key, for: album, library: library)
+    }
+
+    private static func key(for album: Album) -> String {
+        album.artworkCacheKey ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
+    }
+
+    @MainActor private static func use(_ key: String, for album: Album, library: LibraryViewModel) {
+        if album.artworkCacheKey != key { library.setArtworkCacheKey(key, forAlbumID: album.id) }
     }
 }
 
@@ -231,6 +220,7 @@ struct ArtworkProblem: Identifiable {
         case fetching
         case applied
         case notFound
+        case unreachable
         case error(String)
     }
 
@@ -306,7 +296,10 @@ struct ArtworkProblemRow: View {
             Label("Applied", systemImage: "checkmark.circle.fill")
                 .font(.caption2).foregroundStyle(.green)
         case .notFound:
-            Label("No artwork found online. Try Photos", systemImage: "questionmark.circle")
+            Label("Not found. Tap the picture to choose one", systemImage: "questionmark.circle")
+                .font(.caption2).foregroundStyle(.orange)
+        case .unreachable:
+            Label("No answer from the cover services. Try again later", systemImage: "wifi.exclamationmark")
                 .font(.caption2).foregroundStyle(.orange)
         case .error(let msg):
             Text(msg).font(.caption2).foregroundStyle(.red).lineLimit(2)
@@ -338,5 +331,130 @@ struct ArtworkProblemRow: View {
         case .lowResolution(let w, let h):
             return "\(w)×\(h)px, below the 500px minimum"
         }
+    }
+}
+
+// MARK: - CoverPicker
+/// Covers found online for any words, or a picture from Photos.
+struct CoverPicker: View {
+    let album: Album
+    var onChosen: () -> Void = {}
+
+    @EnvironmentObject private var library: LibraryViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var words = ""
+    @State private var covers: [CoverChoice] = []
+    @State private var state = SearchState.searching
+    @State private var saving: CoverChoice.ID?
+    @State private var saveFailed = false
+    @State private var photo: PhotosPickerItem?
+    /// Changes with each search, so the one before stops.
+    @State private var search = 0
+
+    private enum SearchState { case searching, done, failed }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                switch state {
+                case .searching:
+                    ProgressView().padding(.top, 60)
+                case .failed:
+                    ContentUnavailableView("No Answer", systemImage: "wifi.exclamationmark",
+                                           description: Text("Check your connection, or try again in a minute."))
+                case .done where covers.isEmpty:
+                    ContentUnavailableView("Nothing Found", systemImage: "photo",
+                                           description: Text("Try fewer words, or choose a picture from Photos."))
+                case .done:
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14, alignment: .top)], spacing: 16) {
+                        ForEach(covers) { cover in
+                            Button { Task { await use(cover) } } label: { cell(cover) }
+                                .buttonStyle(.plain)
+                                .disabled(saving != nil)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+            .searchable(text: $words, placement: .navigationBarDrawer(displayMode: .always), prompt: "Artist and album")
+            .onSubmit(of: .search) { search += 1 }
+            .navigationTitle("Choose a Cover")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    PhotosPicker(selection: $photo, matching: .images) {
+                        Label("Choose from Photos", systemImage: "photo.on.rectangle")
+                    }
+                }
+            }
+            .alert("Couldn't Get This Cover", isPresented: $saveFailed) {} message: {
+                Text("Try again, or choose another one.")
+            }
+        }
+        .onAppear {
+            guard words.isEmpty else { return }
+            let title = AlbumTitle(album.title)
+            let artist = AlbumMatch.isRealArtist(album.artist) ? AlbumMatch.mainArtist(album.artist) : ""
+            words = [artist, title.name].filter { !$0.isEmpty }.joined(separator: " ")
+            search += 1
+        }
+        .task(id: search) { if search > 0 { await find() } }
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), UIImage(data: data) != nil {
+                    await finish(with: data)
+                } else {
+                    saveFailed = true
+                }
+                photo = nil
+            }
+        }
+    }
+
+    private func cell(_ cover: CoverChoice) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AsyncImage(url: cover.thumbnail) { $0.resizable().scaledToFit() } placeholder: {
+                Color.primary.opacity(0.08)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            // White covers would have no edge.
+            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.primary.opacity(0.12)) }
+            .overlay { if saving == cover.id { ProgressView().controlSize(.large) } }
+            Text(cover.title).font(.caption.bold()).lineLimit(2)
+            Text(cover.artist).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func find() async {
+        state = .searching
+        do {
+            let found = try await ArtworkFetchService.shared.covers(for: words)
+            guard !Task.isCancelled else { return }
+            covers = found
+            state = .done
+        } catch {
+            if !Task.isCancelled { state = .failed }
+        }
+    }
+
+    private func use(_ cover: CoverChoice) async {
+        saving = cover.id
+        defer { saving = nil }
+        guard let data = try? await ArtworkFetchService.shared.download(cover), UIImage(data: data) != nil else {
+            saveFailed = true
+            return
+        }
+        await finish(with: data)
+    }
+
+    private func finish(with data: Data) async {
+        await ArtworkApplier.apply(data, to: album, library: library)
+        onChosen()
+        dismiss()
     }
 }

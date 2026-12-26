@@ -317,6 +317,42 @@ final class AlbumMatchTests: XCTestCase {
         XCTAssertTrue(same("Prince", "1999", "Prince & The Revolution", "1999 [Deluxe]"))
         XCTAssertTrue(same("Peter Gabriel", "(3)", "Peter Gabriel", "(3)"))
     }
+
+    func testFindsTheWhiteAlbumByAnyOfItsNames() {
+        for name in ["The White Album", "White Album", "The Beatles (The White Album)", "The Beatles [White Album] (Disc 1)",
+                     "The Beatles (The White Album) (Disc Two)", "The Beatles Disc 1 (2009 Stereo Remaster)", "The Beatles"] {
+            XCTAssertTrue(same("The Beatles", name, "The Beatles", "The Beatles (White Album)"), name)
+        }
+        for other in ["Abbey Road", "The White Album Recording Sessions Chronology", "1967-1970 (Blue Album)"] {
+            XCTAssertFalse(same("The Beatles", "The White Album", "The Beatles", other), other)
+        }
+    }
+
+    func testKeepsNicknamesApart() {
+        XCTAssertFalse(same("Weezer", "Weezer (Blue Album)", "Weezer", "Weezer (Green Album)"))
+        XCTAssertTrue(same("Weezer", "Weezer (Blue Album)", "Weezer", "Weezer (Blue Album) [Deluxe Edition]"))
+        let exact = AlbumMatch.score(artist: "Weezer", album: "Weezer (Blue Album)", foundArtist: "Weezer", foundAlbum: "Weezer (Blue Album)")
+        let plain = AlbumMatch.score(artist: "Weezer", album: "Weezer (Blue Album)", foundArtist: "Weezer", foundAlbum: "Weezer")
+        XCTAssertGreaterThan(exact ?? 0, plain ?? 0)
+    }
+
+    func testDropsWhatTaggersAdd() {
+        XCTAssertTrue(same("Herbie Hancock", "Death Wish - Original Soundtrack Album", "Herbie Hancock", "Death Wish"))
+        XCTAssertTrue(same("The Moody Blues", "Aquestion Of Balance", "The Moody Blues", "A Question of Balance"))
+        XCTAssertTrue(same("Westlife", "Westlife-Special edition", "Westlife", "Westlife"))
+        XCTAssertTrue(same("Queen feat. David Bowie", "Hot Space", "Queen", "Hot Space"))
+        XCTAssertTrue(same("Beck", "2002 - Sea Change", "Beck", "Sea Change"))
+        XCTAssertEqual(AlbumTitle("1967-1970 (Blue Album)").name, "1967-1970")
+        XCTAssertEqual(AlbumTitle("Soundtrack").name, "Soundtrack")
+        XCTAssertTrue(same("The Beatles", "1962-1966 (Red Album)", "The Beatles", "The Beatles 1962 - 1966 (The Red Album)"))
+        XCTAssertTrue(same("Red Hot Chilli Peppers", "Stadium Arcadium", "Red Hot Chili Peppers", "Stadium Arcadium"))
+        XCTAssertFalse(same("Guns N' Roses", "Use Your Illusion I", "Guns N' Roses", "Use Your Illusion II"))
+        XCTAssertTrue(same("Queen", "Greatest Hits, Vol. 2", "Queen", "Greatest Hits II"))
+        XCTAssertFalse(same("Queen", "Greatest Hits, Vol. 2", "Queen", "Greatest Hits"))
+        XCTAssertTrue(same("Radiohead", "My Iron Lung Ep", "Radiohead", "My Iron Lung"))
+        XCTAssertFalse(same("Various Artists", "The Hits 13", "Various Artists", "The Hits 12"))
+        XCTAssertEqual(AlbumTitle("Disc 1").name, "Disc 1")
+    }
 }
 
 // MARK: - Track order

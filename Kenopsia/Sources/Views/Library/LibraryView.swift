@@ -1236,6 +1236,7 @@ struct AlbumDetailView: View {
     @State private var artworkImage: UIImage?
     @State private var editingTrack: Track?
     @State private var showingAlbumEditor = false
+    @State private var choosingCover = false
     @State private var isIdentifying = false
     @State private var identifyProgress: Double = 0
     @State private var identifyStatus: String = ""
@@ -1313,6 +1314,9 @@ struct AlbumDetailView: View {
                         Label("Fix Artwork", systemImage: "photo.badge.arrow.down")
                     }
                     .disabled(isIdentifying)
+                    Button { choosingCover = true } label: {
+                        Label("Choose Cover", systemImage: "photo.on.rectangle.angled")
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .foregroundStyle(.primary)
@@ -1338,6 +1342,10 @@ struct AlbumDetailView: View {
         }
         .sheet(isPresented: $showingAlbumEditor) {
             AlbumEditorView(album: album)
+                .environmentObject(library)
+        }
+        .sheet(isPresented: $choosingCover) {
+            CoverPicker(album: album)
                 .environmentObject(library)
         }
         .sheet(item: $editingTrack) { track in
@@ -1395,9 +1403,13 @@ struct AlbumDetailView: View {
         isIdentifying = true
         identifyProgress = 0
         identifyStatus = "Fetching artwork…"
-        let success = await ArtworkApplier.fetchAndApply(album: album, library: library)
+        let outcome = await ArtworkApplier.fetchAndApply(album: album, library: library)
         identifyProgress = 1
-        identifyStatus = success ? "Artwork updated." : "No artwork found online. Try Edit Album, then Choose Artwork."
+        identifyStatus = switch outcome {
+        case .found:       "Artwork updated."
+        case .notFound:    "Not found. Try Choose Cover in the menu."
+        case .unavailable: "No answer from the cover services. Try again later."
+        }
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         isIdentifying = false
         loadArtwork()

@@ -82,6 +82,7 @@
 		80BBAB9D0A94A6EA7E0064FF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E65E219107D626184D56E9A5 /* Assets.xcassets */; };
 		81B206FFA2DC5068C1A6D41F /* album_super.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1B9DEC4626386361088D0ED6 /* album_super.jpg */; };
 		82448C246FF1B7366F8C4869 /* minrs_01.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 7C812E204FF717A049A35239 /* minrs_01.mp3 */; };
+		82C6A2F53FA00E92C23929E6 /* AlbumMatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACC1911962F547F91272633 /* AlbumMatch.swift */; };
 		8528A1144AA95B982E6B8041 /* WatchLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E4AEA0E9E7073AF7F52A8F2 /* WatchLibrary.swift */; };
 		864BB197F08D7FE3AA712272 /* CloudAndRemoteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8741DEE4356CA8C1249A58EC /* CloudAndRemoteTests.swift */; };
 		86E76F59A98748927D9786F1 /* LyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30B7F83873306258402DEDA6 /* LyricsView.swift */; };
@@ -379,6 +380,7 @@
 		F2B616FDE771921D8A49929D /* CarPlayAndGenreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlayAndGenreTests.swift; sourceTree = "<group>"; };
 		F4A496F5D40C0A22F9E25ADE /* LyricsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsService.swift; sourceTree = "<group>"; };
 		F5E44F8391C0C510220ACA22 /* NowPlayingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingView.swift; sourceTree = "<group>"; };
+		FACC1911962F547F91272633 /* AlbumMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumMatch.swift; sourceTree = "<group>"; };
 		FBCA4DA9B388916EDDA0B3DD /* SourcesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourcesView.swift; sourceTree = "<group>"; };
 		FE026C35D02CECB6F52206AD /* ListeningStatsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningStatsStore.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -733,6 +735,7 @@
 		D8D9F7191A87F617C97D046D /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				FACC1911962F547F91272633 /* AlbumMatch.swift */,
 				B64213BBF9F204D15CA0BF38 /* AppleMusicService.swift */,
 				9ADDA74815DA49F1C1F3246C /* ArtworkCache.swift */,
 				E30035785E2BF73E657B184C /* ArtworkFetchService.swift */,
@@ -1082,6 +1085,7 @@
 				1CD6452BF0CEEC546FA286D9 /* AddToPlaylistMenu.swift in Sources */,
 				B014E10369BA49E52EDB8859 /* Album.swift in Sources */,
 				48FBAC1999B2C6D98A7061EC /* AlbumEditorView.swift in Sources */,
+				82C6A2F53FA00E92C23929E6 /* AlbumMatch.swift in Sources */,
 				7F57AF7D72F496EECF430DCF /* AppleMusicService.swift in Sources */,
 				D7FB2568BE06171F2A5632FB /* ArtworkCache.swift in Sources */,
 				01A98A3E4883AA277B4165BE /* ArtworkFetchService.swift in Sources */,

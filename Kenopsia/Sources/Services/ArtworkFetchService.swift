@@ -20,8 +20,13 @@ actor ArtworkFetchService {
     private let lastfmURL  = URL(string: "https://ws.audioscrobbler.com/2.0/")!
 
     private var inFlight = Set<String>()   // cache keys currently being fetched
-    // MusicBrainz policy: max 1 req/sec. Track when the last request fired.
-    private var lastMBRequestDate: Date = .distantPast
+    /// Albums nobody has a cover of. Asked again after the next launch, or by the Artwork Fixer.
+    private var albumsWithoutCover = Set<String>()
+    /// When each service may be asked again. MusicBrainz allows one question a second, and
+    /// Apple about twenty a minute.
+    private var nextTurn: [String: Date] = [:]
+    /// Questions someone is waiting for go before the covers of a list being scrolled.
+    private var peopleWaiting = 0
 
     private init(cache: ArtworkCache = .shared) {
         let config = URLSessionConfiguration.default
@@ -58,16 +63,20 @@ actor ArtworkFetchService {
 
         // Music servers have their own cover for the album ("subsonic_<source>_<id>").
         // An online search by name can find a different album.
-        let subsonicPrefix = "subsonic_\(track.source.rawValue)_"
-        if key.hasPrefix(subsonicPrefix),
-           let adapter = await SourceResolver.shared.adapter(for: track.source) as? any MusicServerAdapter,
-           let data = await adapter.coverArt(id: String(key.dropFirst(subsonicPrefix.count))) {
+        if let data = await serverCover(source: track.source, key: key) {
             cache.store(imageData: data, forKey: key)
             return key
         }
 
         await fetch(artist: track.albumArtist.isEmpty ? track.artist : track.albumArtist, album: track.album, cacheKey: key)
         return cache.hasArtwork(forKey: key) ? key : nil
+    }
+
+    private func serverCover(source: MusicSourceID, key: String) async -> Data? {
+        let prefix = "subsonic_\(source.rawValue)_"
+        guard key.hasPrefix(prefix),
+              let adapter = await SourceResolver.shared.adapter(for: source) as? any MusicServerAdapter else { return nil }
+        return await adapter.coverArt(id: String(key.dropFirst(prefix.count)))
     }
 
     /// Generate a stable cache key from artist + album when no embedded key exists.
@@ -94,132 +103,170 @@ actor ArtworkFetchService {
         return cache.hasArtwork(forKey: key) ? key : nil
     }
 
+    enum Outcome { case found, notFound, unavailable }
+
     /// Fetch artwork for an album. Used by the bulk fixer and album detail view.
-    func fetch(artist: String, album: String, cacheKey: String) async {
+    /// - Parameters:
+    ///   - isUrgent: someone is waiting for it.
+    ///   - minimumWidth: only take a picture wider than this, to replace a small one.
+    ///   - source: where the songs are. A music server is asked first.
+    @discardableResult
+    func fetch(artist: String, album: String, cacheKey: String, isUrgent: Bool = false,
+               minimumWidth: CGFloat = 0, source: MusicSourceID? = nil) async -> Outcome {
+        if let source, let data = await serverCover(source: source, key: cacheKey), store(data, cacheKey, minimumWidth) {
+            return .found
+        }
         // Navidrome calls songs without an album "[Unknown Album]". A search finds anything.
-        guard !album.isEmpty, album != "[Unknown Album]" else { return }
-        // 1. MusicBrainz + Cover Art Archive
-        if let data = await fetchFromMusicBrainz(artist: artist, album: album) {
-            cache.store(imageData: data, forKey: cacheKey)
-            return
+        guard !album.isEmpty, album != "[Unknown Album]" else { return .notFound }
+        guard isUrgent || !albumsWithoutCover.contains(cacheKey) else { return .notFound }
+        if isUrgent { peopleWaiting += 1 }
+        defer { if isUrgent { peopleWaiting -= 1 } }
+        var searches = [fetchFromMusicBrainz, fetchFromItunes, fetchFromLastFm]
+        // The ones that were too busy to answer are asked once more, after the others.
+        for _ in 1...2 where !searches.isEmpty {
+            var unanswered: [(String, String, Bool) async throws -> Data?] = []
+            for search in searches {
+                do {
+                    if let data = try await search(artist, album, isUrgent), store(data, cacheKey, minimumWidth) {
+                        return .found
+                    }
+                } catch {
+                    unanswered.append(search)
+                }
+            }
+            searches = unanswered
         }
-        // 2. iTunes Search
-        if let data = await fetchFromItunes(artist: artist, album: album) {
-            cache.store(imageData: data, forKey: cacheKey)
-            return
+        guard searches.isEmpty else { return .unavailable }
+        albumsWithoutCover.insert(cacheKey)
+        return .notFound
+    }
+
+    private func store(_ data: Data, _ key: String, _ minimumWidth: CGFloat) -> Bool {
+        guard let image = UIImage(data: data), image.size.width * image.scale > minimumWidth else { return false }
+        cache.store(imageData: data, forKey: key)
+        albumsWithoutCover.remove(key)
+        return true
+    }
+
+    /// Waits for this service's turn, and asks. Nil when it has nothing there, an error when
+    /// it doesn't answer.
+    private func ask(_ url: URL, every seconds: TimeInterval = 0, isUrgent: Bool) async throws -> Data? {
+        let host = url.host() ?? ""
+        // The others wait a little, not until a long Fix All is done.
+        let patience = Date.now + 5
+        while true {
+            let wait = (nextTurn[host] ?? .distantPast).timeIntervalSinceNow
+            if wait <= 0, isUrgent || peopleWaiting == 0 || patience < .now { break }
+            try await Task.sleep(for: .seconds(max(wait, 0.2)))
         }
-        // 3. Last.fm
-        if let data = await fetchFromLastFm(artist: artist, album: album) {
-            cache.store(imageData: data, forKey: cacheKey)
+        nextTurn[host] = .now + seconds
+        let (data, response) = try await session.data(from: url)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200: return data
+        case 400, 404: return nil
+        default:
+            nextTurn[host] = .now + max(seconds * 2, 1)
+            throw URLError(.resourceUnavailable)
         }
     }
 
     // MARK: - MusicBrainz / Cover Art Archive
-    /// Step 1: find the release MBID via MusicBrainz search.
-    /// Step 2: fetch the front cover from Cover Art Archive.
-    private func fetchFromMusicBrainz(artist: String, album: String) async -> Data? {
-        guard !artist.isEmpty, !album.isEmpty else { return nil }
-
-        // Enforce MusicBrainz rate limit: 1 request per second.
-        let elapsed = Date().timeIntervalSince(lastMBRequestDate)
-        if elapsed < 1.0 {
-            try? await Task.sleep(nanoseconds: UInt64((1.0 - elapsed) * 1_000_000_000))
-        }
-        lastMBRequestDate = Date()
-        var comps = URLComponents(url: mbBaseURL.appendingPathComponent("release"), resolvingAgainstBaseURL: true)!
-        let query = #"release:"\#(album.escapedForLucene)" AND artist:"\#(artist.escapedForLucene)""#
+    /// Looks for the album as such ("release group"), not for one of its editions, as any
+    /// edition's cover will do. Finds nicknames too.
+    private func fetchFromMusicBrainz(artist: String, album: String, isUrgent: Bool) async throws -> Data? {
+        guard !artist.isEmpty else { return nil }
+        let title = AlbumTitle(album)
+        let names = [title.name, title.nickname].compactMap { $0?.escapedForLucene }
+            .flatMap { name in ["releasegroup", "release", "alias"].map { #"\#($0):"\#(name)""# } }
+            .joined(separator: " OR ")
+        var comps = URLComponents(url: mbBaseURL.appendingPathComponent("release-group"), resolvingAgainstBaseURL: true)!
         comps.queryItems = [
-            URLQueryItem(name: "query",  value: query),
-            URLQueryItem(name: "limit",  value: "5"),
-            URLQueryItem(name: "fmt",    value: "json")
+            URLQueryItem(name: "query", value: #"(\#(names)) AND artist:"\#(AlbumMatch.mainArtist(artist).escapedForLucene)""#),
+            URLQueryItem(name: "limit", value: "25"),
+            URLQueryItem(name: "fmt", value: "json")
         ]
-        guard let searchURL = comps.url else { return nil }
+        guard let url = comps.url,
+              let data = try await ask(url, every: 1.1, isUrgent: isUrgent) else { return nil }
+        let groups = try JSONDecoder().decode(MBGroupSearchResult.self, from: data).releaseGroups
+        let matches = groups.enumerated().compactMap { index, group -> (group: MBGroupSearchResult.Group, rank: Int)? in
+            let best = group.names.compactMap {
+                AlbumMatch.score(artist: artist, album: album, foundArtist: group.artistName, foundAlbum: $0)
+            }.max()
+            // The album itself before a live or compilation album of the same name.
+            return best.map { (group, $0 * 1000 + (group.isPlainAlbum ? 500 : 0) - index) }
+        }.sorted { $0.rank > $1.rank }
 
-        do {
-            let (data, response) = try await session.data(from: searchURL)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let result = try JSONDecoder().decode(MBReleaseSearchResult.self, from: data)
-            guard let mbid = result.releases.first(where: {
-                AlbumMatch.isSame(artist: artist, album: album,
-                                  foundArtist: $0.artistName, foundAlbum: $0.title)
-            })?.id else { return nil }
-
-            // Cover Art Archive front image
-            let caaURL = caaBaseURL
-                .appendingPathComponent("release")
-                .appendingPathComponent(mbid)
-                .appendingPathComponent("front")
-            // CAA redirects to the actual image; follow redirects.
-            let (imageData, imageResponse) = try await session.data(from: caaURL)
-            guard (imageResponse as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return imageData
-        } catch {
-            return nil
+        for match in matches.prefix(3) {
+            let cover = caaBaseURL.appendingPathComponent("release-group/\(match.group.id)/front-1200")
+            if let data = try await ask(cover, isUrgent: isUrgent) { return data }
         }
+        return nil
     }
 
     // MARK: - iTunes Search API
-    /// Returns the 100x100 thumbnail URL then fetches the 600x600 version
-    /// by replacing "100x100bb" with "600x600bb" in the URL.
-    private func fetchFromItunes(artist: String, album: String) async -> Data? {
+    private func fetchFromItunes(artist: String, album: String, isUrgent: Bool) async throws -> Data? {
+        let title = AlbumTitle(album)
+        let performer = AlbumMatch.isRealArtist(artist) ? AlbumMatch.mainArtist(artist) : ""
+        let words = [performer, title.name, title.nickname ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        // The search always returns something, so check it's really this album.
+        let match = try await searchItunes(words, isUrgent: isUrgent)
+            .compactMap { found in
+                AlbumMatch.score(artist: artist, album: album, foundArtist: found.artist, foundAlbum: found.title)
+                    .map { (found, $0) }
+            }
+            // The first of the best ones: Apple puts the likeliest on top.
+            .reduce(nil as (CoverChoice, Int)?) { best, next in best.map { $0.1 >= next.1 } == true ? best : next }
+        guard let match else { return nil }
+        return try await ask(match.0.fullSize, isUrgent: isUrgent)
+    }
+
+    /// Covers for any words, for people to choose from.
+    func covers(for words: String) async throws -> [CoverChoice] {
+        peopleWaiting += 1
+        defer { peopleWaiting -= 1 }
+        return try await searchItunes(words, isUrgent: true)
+    }
+
+    func download(_ cover: CoverChoice) async throws -> Data? {
+        try await ask(cover.fullSize, isUrgent: true)
+    }
+
+    private func searchItunes(_ words: String, isUrgent: Bool) async throws -> [CoverChoice] {
         var comps = URLComponents(url: itunesURL, resolvingAgainstBaseURL: true)!
         comps.queryItems = [
-            URLQueryItem(name: "term",   value: "\(artist) \(album)"),
-            URLQueryItem(name: "media",  value: "music"),
+            URLQueryItem(name: "term", value: words),
+            URLQueryItem(name: "media", value: "music"),
             URLQueryItem(name: "entity", value: "album"),
-            URLQueryItem(name: "limit",  value: "10")
+            URLQueryItem(name: "limit", value: "25")
         ]
-        guard let url = comps.url else { return nil }
-
-        do {
-            let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let result = try JSONDecoder().decode(ItunesSearchResult.self, from: data)
-            // The search always returns something, so check it's really this album.
-            guard let artURLString = result.results.first(where: {
-                AlbumMatch.isSame(artist: artist, album: album,
-                                  foundArtist: $0.artistName ?? "", foundAlbum: $0.collectionName ?? "")
-            })?.artworkUrl100 else { return nil }
-            // Upscale: replace 100x100bb with 600x600bb
-            let highResString = artURLString.replacingOccurrences(of: "100x100bb", with: "600x600bb")
-            guard let highResURL = URL(string: highResString) else { return nil }
-            let (imageData, _) = try await session.data(from: highResURL)
-            return imageData
-        } catch {
-            return nil
-        }
+        guard let url = comps.url,
+              let data = try await ask(url, every: 3, isUrgent: isUrgent) else { return [] }
+        return try JSONDecoder().decode(ItunesSearchResult.self, from: data).results.compactMap(\.choice)
     }
 
     // MARK: - Last.fm
     /// Requires Last.fm API key saved in UserDefaults under "lastFmAPIKey".
-    private func fetchFromLastFm(artist: String, album: String) async -> Data? {
+    private func fetchFromLastFm(artist: String, album: String, isUrgent: Bool) async throws -> Data? {
         guard let apiKey = UserDefaults.standard.string(forKey: "lastFmAPIKey"),
               !apiKey.isEmpty else { return nil }
 
         var comps = URLComponents(url: lastfmURL, resolvingAgainstBaseURL: true)!
         comps.queryItems = [
             URLQueryItem(name: "method",  value: "album.getinfo"),
-            URLQueryItem(name: "artist",  value: artist),
-            URLQueryItem(name: "album",   value: album),
+            URLQueryItem(name: "artist",  value: AlbumMatch.mainArtist(artist)),
+            URLQueryItem(name: "album",   value: AlbumTitle(album).name),
             URLQueryItem(name: "api_key", value: apiKey),
             URLQueryItem(name: "format",  value: "json")
         ]
-        guard let url = comps.url else { return nil }
-
-        do {
-            let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let result = try JSONDecoder().decode(LastFmAlbumResult.self, from: data)
-            // Pick the largest image (Last.fm returns multiple sizes; "mega" is biggest)
-            let imageURLString = result.album.image
-                .last(where: { $0.size == "mega" || $0.size == "extralarge" })?
-                .text
-            guard let imageURLString, let imageURL = URL(string: imageURLString) else { return nil }
-            let (imageData, _) = try await session.data(from: imageURL)
-            return imageData
-        } catch {
-            return nil
-        }
+        // For an album it doesn't know, the answer has no album in it.
+        guard let url = comps.url, let data = try await ask(url, isUrgent: isUrgent),
+              let result = try? JSONDecoder().decode(LastFmAlbumResult.self, from: data),
+              // Pick the largest image (Last.fm returns multiple sizes; "mega" is biggest)
+              let address = result.album.image.last(where: { $0.size == "mega" || $0.size == "extralarge" })?.text,
+              // Its star-shaped stand-in.
+              !address.contains("2a96cbd8b46e442fc41c2b86b821562f"),
+              let imageURL = URL(string: address) else { return nil }
+        return try await ask(imageURL, isUrgent: isUrgent)
     }
 
     // MARK: - Artist photos
@@ -347,69 +394,48 @@ actor ArtworkFetchService {
     }
 }
 
-// MARK: - AlbumMatch
-/// Decides whether an online search result is the album that was asked for. No cover is
-/// better than somebody else's.
-enum AlbumMatch {
-    static func isSame(artist: String, album: String, foundArtist: String, foundAlbum: String) -> Bool {
-        let wantedArtist = words(artist), gotArtist = words(foundArtist)
-        let wantedAlbum = words(withoutEdition(album)), gotAlbum = words(withoutEdition(foundAlbum))
-        guard !wantedArtist.isEmpty, !gotArtist.isEmpty, !wantedAlbum.isEmpty else { return false }
-        return wantedAlbum == gotAlbum
-            && (contains(gotArtist, wantedArtist) || contains(wantedArtist, gotArtist))
-    }
-
-    static func isSameArtist(_ one: String, _ other: String) -> Bool {
-        let a = words(one), b = words(other)
-        // Some names are only signs, such as "!!!".
-        return a.isEmpty || b.isEmpty ? one.lowercased() == other.lowercased() : a == b
-    }
-
-    /// Not a name that stands for several artists, or for none.
-    static func isRealArtist(_ name: String) -> Bool {
-        !["", "various artists", "various", "va", "unknown artist", "[unknown artist]", "soundtrack"]
-            .contains(name.trimmingCharacters(in: .whitespaces).lowercased())
-    }
-
-    /// Drops "(Deluxe Edition)", "[Remastered]" and the "- Single" / "- EP" that iTunes adds.
-    private static func withoutEdition(_ title: String) -> String {
-        let trimmed = title
-            .replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"\s+-\s+(Single|EP)$"#, with: "", options: .regularExpression)
-        return words(trimmed).isEmpty ? title : trimmed
-    }
-
-    private static func words(_ text: String) -> [String] {
-        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
-            .replacingOccurrences(of: "&", with: " and ")
-            .replacingOccurrences(of: #"['’]"#, with: "", options: .regularExpression)
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty && $0 != "the" }
-    }
-
-    /// Whole words in a row, so "Night Sky & Dallas" contains "Night Sky" but "Airbourne"
-    /// doesn't contain "Air".
-    private static func contains(_ list: [String], _ part: [String]) -> Bool {
-        guard part.count <= list.count else { return false }
-        return (0...(list.count - part.count)).contains { Array(list[$0..<($0 + part.count)]) == part }
-    }
+// MARK: - CoverChoice
+struct CoverChoice: Identifiable, Hashable, Sendable {
+    let title: String
+    let artist: String
+    let thumbnail: URL
+    let fullSize: URL
+    var id: URL { fullSize }
 }
 
 // MARK: - MusicBrainz response models
-private struct MBReleaseSearchResult: Decodable {
-    let releases: [MBRelease]
-    struct MBRelease: Decodable {
+private struct MBGroupSearchResult: Decodable {
+    let releaseGroups: [Group]
+    enum CodingKeys: String, CodingKey { case releaseGroups = "release-groups" }
+
+    struct Group: Decodable {
         let id: String
         let title: String
+        let disambiguation: String?
+        let primaryType: String?
+        let secondaryTypes: [String]?
         let artistCredit: [Credit]?
+        let releases: [Release]?
+
         var artistName: String {
             (artistCredit ?? []).map { $0.name + ($0.joinphrase ?? "") }.joined()
         }
+        /// "Weezer" with the note "Blue Album" goes by both.
+        var names: [String] {
+            let own = disambiguation.flatMap { $0.isEmpty ? nil : "\(title) (\($0))" } ?? title
+            return [own] + (releases ?? []).map(\.title)
+        }
+        var isPlainAlbum: Bool { primaryType == "Album" && (secondaryTypes ?? []).isEmpty }
+
+        struct Release: Decodable { let title: String }
         struct Credit: Decodable {
             let name: String
             let joinphrase: String?
         }
-        enum CodingKeys: String, CodingKey { case id, title; case artistCredit = "artist-credit" }
+        enum CodingKeys: String, CodingKey {
+            case id, title, disambiguation, releases
+            case primaryType = "primary-type", secondaryTypes = "secondary-types", artistCredit = "artist-credit"
+        }
     }
 }
 
@@ -420,6 +446,15 @@ private struct ItunesSearchResult: Decodable {
         let artistName: String?
         let collectionName: String?
         let artworkUrl100: String?
+
+        var choice: CoverChoice? {
+            guard let address = artworkUrl100, let small = URL(string: sized(address, 300)),
+                  let full = URL(string: sized(address, 1200)) else { return nil }
+            return CoverChoice(title: collectionName ?? "", artist: artistName ?? "", thumbnail: small, fullSize: full)
+        }
+        private func sized(_ address: String, _ size: Int) -> String {
+            address.replacingOccurrences(of: "100x100bb", with: "\(size)x\(size)bb")
+        }
     }
 }
 
