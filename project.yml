@@ -26,7 +26,7 @@ targets:
       - path: WidgetShared
       - path: Kenopsia/PrivacyInfo.xcprivacy
         buildPhase: resources
-      - path: Kenopsia/Resources/Assets.xcassets
+      - path: Kenopsia/Resources
       # Demo assets (audio + artwork) - only present after running scripts/setup_demo_assets.sh
       - path: Kenopsia/DemoAssets
         optional: true

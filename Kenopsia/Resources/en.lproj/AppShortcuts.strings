@@ -1,0 +1,11 @@
+/* What people can say to Siri. Must match the phrases in App/Shortcuts.swift: without this file Siri learns none of them. */
+"Shuffle ${applicationName}" = "Shuffle ${applicationName}";
+"Shuffle my music in ${applicationName}" = "Shuffle my music in ${applicationName}";
+"Play my music in ${applicationName}" = "Play my music in ${applicationName}";
+"Play my favourites in ${applicationName}" = "Play my favourites in ${applicationName}";
+"Play my favorites in ${applicationName}" = "Play my favorites in ${applicationName}";
+"Play ${playlist} in ${applicationName}" = "Play ${playlist} in ${applicationName}";
+"Play a playlist in ${applicationName}" = "Play a playlist in ${applicationName}";
+"Play ${vibe} music in ${applicationName}" = "Play ${vibe} music in ${applicationName}";
+"Play a vibe in ${applicationName}" = "Play a vibe in ${applicationName}";
+"Set a sleep timer in ${applicationName}" = "Set a sleep timer in ${applicationName}";

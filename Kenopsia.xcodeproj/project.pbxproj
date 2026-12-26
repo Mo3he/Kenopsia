@@ -143,6 +143,7 @@
 		F52C7DA68B598E81FC6EB3C6 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 139C263FD8F74B67DF7753C4 /* SearchView.swift */; };
 		F97793A8B1968E83038B5A79 /* Track.swift in Sources */ = {isa = PBXBuildFile; fileRef = B261A0376A2AD232731440F0 /* Track.swift */; };
 		F9C4145C0EB6A7D5ABF79C2F /* vicious_01.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = C68C44FB1583D7FEF22772D5 /* vicious_01.mp3 */; };
+		FAD2C04B7342B72580DE2893 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = 324407A92DD095EA93173E00 /* AppShortcuts.strings */; };
 		FCDE17F5C3F0B9CA681E7A8D /* CarPlayAndGenreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2B616FDE771921D8A49929D /* CarPlayAndGenreTests.swift */; };
 		FD2E0BB12AEC99BC358F492D /* DLNABrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E6ECC3A730C0F48CABBC256 /* DLNABrowser.swift */; };
 		FF1BFB50227F419FB89F173F /* minrs_04.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = C2AD1D17BD9E8655C3E16F4D /* minrs_04.mp3 */; };
@@ -304,6 +305,7 @@
 		A82B5EFAC938D8AA31257572 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		AB1CB506657F6CCAA8923D8F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ABC75EE6DF8B8495BC96F63C /* GoogleCastOptionalUIResources.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = GoogleCastOptionalUIResources.bundle; sourceTree = "<group>"; };
+		AF7A6769F318030525DBC8B0 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		B261A0376A2AD232731440F0 /* Track.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Track.swift; sourceTree = "<group>"; };
 		B319F74123FDB8827A574E76 /* idea_01.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = idea_01.mp3; sourceTree = "<group>"; };
 		B4EFE0F562B29C5DC8F57983 /* KenopsiaScreenshots.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KenopsiaScreenshots.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -435,6 +437,7 @@
 			isa = PBXGroup;
 			children = (
 				E65E219107D626184D56E9A5 /* Assets.xcassets */,
+				324407A92DD095EA93173E00 /* AppShortcuts.strings */,
 			);
 			name = Resources;
 			path = Kenopsia/Resources;
@@ -968,6 +971,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FAD2C04B7342B72580DE2893 /* AppShortcuts.strings in Resources */,
 				80BBAB9D0A94A6EA7E0064FF /* Assets.xcassets in Resources */,
 				61D8A792E96592675D86386F /* GoogleCastCoreResources.bundle in Resources */,
 				7D35FFE0BD781A5EE5E2A725 /* GoogleCastOptionalUIResources.bundle in Resources */,
@@ -1178,6 +1182,17 @@
 			targetProxy = BDE344A24712CCA4F02122CC /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		324407A92DD095EA93173E00 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				AF7A6769F318030525DBC8B0 /* en */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		0D0887B745A32A07B8A9FD8F /* Release */ = {
