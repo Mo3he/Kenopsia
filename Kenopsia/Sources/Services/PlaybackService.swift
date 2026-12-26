@@ -420,19 +420,12 @@ final class PlaybackService: ObservableObject {
         return AVURLAsset(url: cleanURL, options: ["AVURLAssetHTTPHeaderFieldsKey": ["Authorization": token]])
     }
 
-    /// Prefix used for all temp files created by downloadToTemp. Used by the
+    /// Prefix used for all temp files created by fetchToTemp. Used by the
     /// startup sweep so we don't accidentally delete other apps' temp files.
     private nonisolated static let streamTempPrefix = "kenopsia_stream_"
 
     /// Downloads a remote audio file to a temporary location so it can be opened by
     /// AVAudioFile and played through AVAudioEngine (enabling EQ and spectrum metering).
-    /// Returns nil if the download fails or is cancelled. For fetching ahead of time,
-    /// where a failure doesn't matter yet.
-    private func downloadToTemp(url: URL, track: Track) async -> URL? {
-        try? await fetchToTemp(url: url, track: track)
-    }
-
-    /// Same as downloadToTemp, but says what went wrong.
     /// Streams to disk via URLSession.download(for:) so memory stays bounded even
     /// for large lossless files.
     private func fetchToTemp(url: URL, track: Track) async throws -> URL {
@@ -479,7 +472,7 @@ final class PlaybackService: ObservableObject {
         Task.detached(priority: .utility) { Self.purgeStreamTempFiles(keeping: names) }
     }
 
-    /// Deletes every temp stream file produced by downloadToTemp. Called on init
+    /// Deletes every temp stream file produced by fetchToTemp. Called on init
     /// so we don't leak megabytes after each launch.
     private nonisolated static func purgeStreamTempFiles(keeping names: Set<String> = []) {
         let tmp = FileManager.default.temporaryDirectory
@@ -677,6 +670,7 @@ final class PlaybackService: ObservableObject {
         guard next?.id != staged?.trackID else { return }
         staged = nil
         engine.clearStaging()
+        discardStaleDownloads()
         if let next { Task { await preScheduleNext(next) } }
     }
 
@@ -835,12 +829,26 @@ final class PlaybackService: ObservableObject {
 
     private func preScheduleNext(_ track: Track) async {
         PLog.scheduler.debug("preScheduleNext: start '\(track.title, privacy: .public)'")
-        guard let url = try? await sourceResolver.localURL(for: track),
-              url.isFileURL,
-              let file = try? AVAudioFile(forReading: url) else {
-            PLog.scheduler.warning("preScheduleNext: BAIL — failed to resolve/open file for '\(track.title, privacy: .public)'")
+        // Apple Music is DRM-only, and radio or a plain web address may never end:
+        // none of them can be fetched ahead of time.
+        switch track.uri {
+        case .appleMusicID, .webRadio, .remoteURL:
+            return
+        case .localFile, .subsonicID, .dlnaURL, .cloudFile:
+            break
+        }
+        // Server and cloud songs are downloaded ahead of time, the same way resolveAndPlay
+        // does it, so they get gapless and crossfade too. If the user skips to this track
+        // meanwhile, resolveAndPlay shares the download or reuses the file.
+        guard let fileURL = try? await playableFile(for: track),
+              let file = try? AVAudioFile(forReading: fileURL) else {
+            PLog.scheduler.warning("preScheduleNext: BAIL, failed to fetch/open file for '\(track.title, privacy: .public)'")
             return
         }
+        // The download can take a while. Leave the players alone if playback has stopped or
+        // is starting another song, or if a crossfade is running: the staging player is then
+        // the one fading out, and onCrossfadeCompleted stages the next track afterwards.
+        guard activeFileURL != nil, !isResolving, !isCrossfading, staged?.trackID != track.id else { return }
         // Only schedule if we're still on the engine path and the track we're
         // pre-scheduling for is still the actual next track. If a transition
         // happened while we were resolving the URL, the player slots have
@@ -1026,6 +1034,7 @@ final class PlaybackService: ObservableObject {
                 staged = nil
                 let transitioned = ready != nil && engine.transition(crossfade: engine.crossfadeDuration > 0)
                 queue.moveToNext()
+                if transitioned { discardStaleDownloads() }
                 if !transitioned {
                     // Staging player had nothing queued (preScheduleNext failed).
                     // Fall back to a full resolve-and-play for the next track.
@@ -1139,6 +1148,7 @@ final class PlaybackService: ObservableObject {
             return
         }
         queue.moveToNext()
+        discardStaleDownloads()
         state.status = .playing
         stallTickCount = 0
         lastObservedPosition = -1

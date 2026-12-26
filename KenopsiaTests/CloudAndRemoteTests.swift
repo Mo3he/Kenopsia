@@ -325,3 +325,125 @@ final class TrackOrderTests: XCTestCase {
         XCTAssertEqual(tracks.sorted(by: .album).map(\.title), ["b", "a", "c", "d"])
     }
 }
+
+// MARK: - Fetching the next server song early
+@MainActor
+final class NextSongFetchTests: XCTestCase {
+    private var service: PlaybackService!
+    private var engine: AudioEngine!
+    private var tracks: [Track] = []
+    /// Seconds the server waits before it sends each song, by file name.
+    private var delays: [String: Double] = [:]
+    private let savedCrossfade = UserDefaults.standard.object(forKey: "crossfadeDuration")
+
+    override func setUp() async throws {
+        URLProtocol.registerClass(StubProtocol.self)
+        StubProtocol.requests = []
+        delays = [:]
+    }
+
+    override func tearDown() async throws {
+        service?.stop()
+        service = nil
+        URLProtocol.unregisterClass(StubProtocol.self)
+        UserDefaults.standard.set(savedCrossfade, forKey: "crossfadeDuration")
+    }
+
+    private func start(songs: Int, seconds: Int = 4, crossfade: Double) {
+        UserDefaults.standard.set(crossfade, forKey: "crossfadeDuration")
+        let audio = Self.wav(seconds: seconds)
+        let delays = delays
+        StubProtocol.handler = { request, _ in
+            guard let url = request.url, url.host == "nas.test" else { return (404, "text/plain", Data()) }
+            if let delay = delays[url.lastPathComponent] { Thread.sleep(forTimeInterval: delay) }
+            return (200, "audio/wav", audio)
+        }
+        let source = MusicSourceID()
+        tracks = (0..<songs).map {
+            Track(title: "Song \($0)", source: source, uri: .dlnaURL(url: URL(string: "http://nas.test/\($0).wav")!),
+                  format: .wav, durationSeconds: Double(seconds))
+        }
+        engine = AudioEngine()
+        service = PlaybackService(engine: engine, sourceResolver: SourceResolver())
+        service.queue.repeatMode = .off
+        service.queue.shuffleMode = .off
+        service.replace(with: tracks)
+        service.play()
+    }
+
+    private func requested(_ index: Int) -> Int {
+        StubProtocol.requests.filter { $0.request.url?.absoluteString == "http://nas.test/\(index).wav" }.count
+    }
+
+    private func wait(_ what: String, seconds: Double = 12, until done: () -> Bool) async throws {
+        let end = Date().addingTimeInterval(seconds)
+        while !done() {
+            guard Date() < end else { return XCTFail("timed out: \(what)") }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    private func tempFiles() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path)) ?? [])
+            .filter { $0.hasPrefix("kenopsia_stream_") }
+    }
+
+    func testNextSongFollowsWithoutLoadingAgain() async throws {
+        start(songs: 4, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing }
+        try await wait("early fetch", seconds: 2) { requested(1) == 1 }
+        XCTAssertEqual(service.state.currentTrackID, tracks[0].id)
+
+        var statuses: [PlaybackStatus] = []
+        let watch = service.$state.sink { statuses.append($0.status) }
+        try await wait("last song", seconds: 25) { service.state.currentTrackID == tracks[3].id }
+        watch.cancel()
+        XCTAssertFalse(statuses.contains(.buffering), "a song had to load after the one before it ended")
+        XCTAssertEqual((0..<4).map(requested), [1, 1, 1, 1])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertLessThanOrEqual(tempFiles().count, 2, "played songs should be deleted")
+    }
+
+    func testCrossfadeStartsBeforeTheSongEnds() async throws {
+        start(songs: 3, seconds: 6, crossfade: 2)
+        try await wait("first song") { service.state.status == .playing }
+        let began = Date()
+        try await wait("second song") { service.state.currentTrackID == tracks[1].id }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 5.4)
+        XCTAssertEqual(service.state.status, .playing)
+        try await wait("third song") { service.state.currentTrackID == tracks[2].id }
+    }
+
+    func testSlowDownloadDoesNotCutTheSongShort() async throws {
+        delays = ["1.wav": 7]
+        start(songs: 2, crossfade: 2)
+        try await wait("first song") { service.state.status == .playing }
+        let began = Date()
+        try await wait("second song") { service.queue.currentIndex == 1 }
+        XCTAssertGreaterThan(Date().timeIntervalSince(began), 3.5)
+        try await wait("second song plays") { service.state.currentTrackID == tracks[1].id && service.state.status == .playing }
+        XCTAssertEqual(requested(1), 1, "the running download should be shared")
+    }
+
+    func testStoppingWhileTheNextSongDownloads() async throws {
+        delays = ["1.wav": 2]
+        start(songs: 2, crossfade: 0)
+        try await wait("early fetch") { requested(1) == 1 }
+        service.stop()
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(service.state.status, .stopped)
+        XCTAssertFalse(engine.stagingIsReady)
+    }
+
+    /// A quiet 220 Hz tone as a 16-bit mono WAV file.
+    private static func wav(seconds: Int, rate: Int = 44_100) -> Data {
+        var data = Data()
+        func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        let bytes = seconds * rate * 2
+        data.append(Data("RIFF".utf8)); add(UInt32(36 + bytes)); data.append(Data("WAVEfmt ".utf8))
+        add(UInt32(16)); add(UInt16(1)); add(UInt16(1)); add(UInt32(rate)); add(UInt32(rate * 2)); add(UInt16(2)); add(UInt16(16))
+        data.append(Data("data".utf8)); add(UInt32(bytes))
+        for i in 0..<(seconds * rate) { add(Int16(sin(Double(i) * 2 * .pi * 220 / Double(rate)) * 3000)) }
+        return data
+    }
+}
