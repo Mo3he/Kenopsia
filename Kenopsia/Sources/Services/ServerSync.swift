@@ -3,6 +3,8 @@ import Foundation
 // MARK: - ServerLibrary
 /// What a music server keeps besides the songs. Song and playlist IDs are the server's own.
 protocol ServerLibrary: Sendable {
+    /// Which server and user this is. Not shown anywhere.
+    var account: String { get async }
     func starredSongs() async throws -> Set<String>
     func setStarred(_ on: Bool, songs: [String]) async throws
     func playlists() async throws -> [ServerPlaylist]
@@ -33,11 +35,19 @@ struct ServerSync {
     var store: LibraryStore = .shared
     var defaults: UserDefaults = .standard
     nonisolated static let createLimit = 50
+    /// This many hearts or playlists don't all disappear because someone deleted them.
+    private static let resetLimit = 3
 
     func sync(sourceID: MusicSourceID, server: any ServerLibrary) async throws {
         guard !songIDs(of: sourceID).isEmpty else { return }
+        // After a change of address or user it may be another server. What isn't there was
+        // then never deleted, so start comparing afresh.
+        let account = await server.account, key = Self.accountKey(sourceID)
+        let isMoved = defaults.string(forKey: key).map { $0 != account } ?? false
+        if isMoved { Self.forget(sourceID, in: defaults) }
         try await syncFavourites(sourceID, server)
-        try await syncPlaylists(sourceID, server)
+        try await syncPlaylists(sourceID, server, isMoved: isMoved)
+        defaults.set(account, forKey: key)
     }
 
     // MARK: - Favourites
@@ -45,7 +55,9 @@ struct ServerSync {
         let starred = try await server.starredSongs()
         let ids = songIDs(of: sourceID)
         let key = Self.favouritesKey(sourceID)
-        let agreed = Set(defaults.stringArray(forKey: key) ?? [])
+        var agreed = Set(defaults.stringArray(forKey: key) ?? [])
+        // Every heart gone at once is a server that was set up again: give them back.
+        if starred.isEmpty, agreed.count >= Self.resetLimit { agreed = [] }
         let remote = starred.filter { ids[$0] != nil }
         let local = Set(ids.filter { store.tracks[$0.value]?.isFavourited == true }.keys)
 
@@ -62,10 +74,12 @@ struct ServerSync {
     }
 
     // MARK: - Playlists
-    private func syncPlaylists(_ sourceID: MusicSourceID, _ server: any ServerLibrary) async throws {
+    private func syncPlaylists(_ sourceID: MusicSourceID, _ server: any ServerLibrary, isMoved: Bool) async throws {
         try await deleteOnServer(sourceID, server)
         let deleted = Self.deletedPlaylists(sourceID, in: defaults)
-        let remotes = try await server.playlists().filter { !deleted.contains($0.id) }
+        let all = try await server.playlists()
+        let remotes = all.filter { !deleted.contains($0.id) }
+        let isReset = all.isEmpty && linked(to: sourceID).count >= Self.resetLimit
 
         // Playlists the user asked to put on the server. Linked as soon as they exist, so a
         // lost connection halfway can't make a second one.
@@ -83,9 +97,10 @@ struct ServerSync {
         // Playlists deleted on the server. Songs from elsewhere in them are only here, so
         // those playlists stay.
         let present = Set(remotes.map(\.id))
+        let keepsMissing = isMoved || isReset
         for var playlist in linked(to: sourceID) {
             guard let link = playlist.server, !link.playlistID.isEmpty, !created.contains(link.playlistID), !present.contains(link.playlistID) else { continue }
-            if playlist.trackIDs.contains(where: { store.tracks[$0].map { $0.source != sourceID } ?? false }) {
+            if keepsMissing || playlist.trackIDs.contains(where: { store.tracks[$0].map { $0.source != sourceID } ?? false }) {
                 playlist.server = nil
                 store.save(playlist: playlist, fromServer: true)
             } else {
@@ -167,6 +182,7 @@ struct ServerSync {
     static func forget(_ sourceID: MusicSourceID, in defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: favouritesKey(sourceID))
         defaults.removeObject(forKey: deletedKey(sourceID))
+        defaults.removeObject(forKey: accountKey(sourceID))
     }
 
     private func deleteOnServer(_ sourceID: MusicSourceID, _ server: any ServerLibrary) async throws {
@@ -183,6 +199,7 @@ struct ServerSync {
         defaults.stringArray(forKey: deletedKey(sourceID)) ?? []
     }
     private static func deletedKey(_ id: MusicSourceID) -> String { "deletedServerPlaylists_\(id)" }
+    private static func accountKey(_ id: MusicSourceID) -> String { "syncedAccount_\(id)" }
     private static func favouritesKey(_ id: MusicSourceID) -> String { "syncedFavourites_\(id)" }
 
     // MARK: - Helpers
@@ -240,6 +257,8 @@ extension SubsonicSourceAdapter: ServerLibrary {
         var body: Body
         enum CodingKeys: String, CodingKey { case body = "subsonic-response" }
     }
+
+    var account: String { "\(username)@\(serverAddress)" }
 
     private func ask(_ call: String, _ items: [URLQueryItem] = []) async throws -> Reply.Body {
         let (data, response) = try await session.data(from: apiURL(call, items))

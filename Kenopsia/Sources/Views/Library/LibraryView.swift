@@ -16,6 +16,8 @@ struct LibraryView: View {
     /// Only the artwork-based sections can switch layout.
     private var layoutToggleApplies: Bool { section == .artists || section == .albums }
 
+    private func count(_ number: Int, _ word: String) -> String { "\(number) \(word)\(number == 1 ? "" : "S")" }
+
     private var totalHours: Double {
         library.tracks.reduce(0) { $0 + $1.durationSeconds } / 3600
     }
@@ -76,7 +78,7 @@ struct LibraryView: View {
 
     private var statsBar: some View {
         HStack(spacing: 6) {
-            Text("\(library.artists.count) ARTISTS · \(library.albums.count) ALBUMS · \(library.tracks.count) TRACKS · \(String(format: "%.1f HRS", totalHours))")
+            Text("\(count(library.artists.count, "ARTIST")) · \(count(library.albums.count, "ALBUM")) · \(count(library.tracks.count, "TRACK")) · \(String(format: "%.1f HRS", totalHours))")
             Spacer()
             if section == .tracks {
                 Menu {
@@ -408,7 +410,7 @@ struct AlbumGridCell: View {
     @State private var resolvedKey: String?
 
     private var albumHue: Double {
-        Double(abs(album.id.hashValue) % 100) / 100
+        album.id.stableHue
     }
 
     var body: some View {
@@ -481,7 +483,7 @@ struct AlbumRowView: View {
     @State private var resolvedKey: String?
 
     private var albumHue: Double {
-        Double(abs(album.id.hashValue) % 100) / 100
+        album.id.stableHue
     }
 
     var body: some View {
@@ -625,7 +627,7 @@ struct ArtistGridCell: View {
     @State private var resolvedKey: String?
 
     private var placeholderHue: Double {
-        Double(abs(artist.id.hashValue) % 100) / 100
+        artist.id.stableHue
     }
 
     var body: some View {
@@ -638,7 +640,7 @@ struct ArtistGridCell: View {
                 } else {
                     Color(hue: placeholderHue, saturation: 0.35, brightness: 0.28)
                         .overlay {
-                            Text(artist.name.prefix(1))
+                            Text(artist.displayName.prefix(1))
                                 .font(.system(size: 36, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.45))
                         }
@@ -648,7 +650,7 @@ struct ArtistGridCell: View {
             .clipShape(Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(artist.name)
+                Text(artist.displayName)
                     .font(.system(.caption, design: .default).bold())
                     .foregroundStyle(.primary)
                     .lineLimit(1)
@@ -683,7 +685,7 @@ struct ArtistRowView: View {
     @State private var resolvedKey: String?
 
     private var placeholderHue: Double {
-        Double(abs(artist.id.hashValue) % 100) / 100
+        artist.id.stableHue
     }
 
     var body: some View {
@@ -696,7 +698,7 @@ struct ArtistRowView: View {
                 } else {
                     Color(hue: placeholderHue, saturation: 0.35, brightness: 0.28)
                         .overlay {
-                            Text(artist.name.prefix(1))
+                            Text(artist.displayName.prefix(1))
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.55))
                         }
@@ -705,7 +707,7 @@ struct ArtistRowView: View {
             .frame(width: 44, height: 44)
             .clipShape(Circle())
             VStack(alignment: .leading, spacing: 3) {
-                Text(artist.name)
+                Text(artist.displayName)
                     .font(.subheadline.bold())
                     .foregroundStyle(.primary)
                 Text("\(artist.albumIDs.count) ALBUM\(artist.albumIDs.count == 1 ? "" : "S")")
@@ -1183,7 +1185,7 @@ struct PlaylistListView: View {
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
                             HStack(spacing: 5) {
-                                Text(playlist.kind == .smart ? "SMART" : "\(playlist.trackIDs.count) TRACKS")
+                                Text(playlist.kind == .smart ? "SMART" : "\(playlist.trackIDs.count) TRACK\(playlist.trackIDs.count == 1 ? "" : "S")")
                                 if playlist.server != nil {
                                     Image(systemName: "server.rack").accessibilityLabel("On your server")
                                 }
@@ -1422,7 +1424,7 @@ struct AlbumDetailView: View {
                         .resizable()
                         .scaledToFit()
                 } else {
-                    Color(hue: Double(abs(album.id.hashValue) % 100) / 100,
+                    Color(hue: album.id.stableHue,
                           saturation: 0.35, brightness: 0.28)
                         .overlay {
                             Text(album.title.prefix(1))
@@ -1606,7 +1608,7 @@ struct ArtistDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Text(artist.name.uppercased())
+                Text(artist.displayName.uppercased())
                     .font(.system(.caption2, weight: .bold))
                     .tracking(1.5)
                     .foregroundStyle(.primary)

@@ -59,7 +59,7 @@ struct SearchView: View {
                 Section("Artists") {
                     ForEach(search.artistResults.prefix(3)) { artist in
                         NavigationLink(destination: ArtistDetailView(artist: artist)) {
-                            Text(artist.name).font(.subheadline)
+                            Text(artist.displayName).font(.subheadline)
                         }
                     }
                 }

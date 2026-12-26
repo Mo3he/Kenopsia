@@ -119,6 +119,7 @@ final class FileOpenerTests: XCTestCase {
 @MainActor
 final class ServerSyncTests: XCTestCase {
     private actor FakeServer: ServerLibrary {
+        var account = "me@one.test"
         var starred: Set<String> = []
         var lists: [String: (name: String, songs: [String], version: Int)] = [:]
         var refuses = false
@@ -274,6 +275,32 @@ final class ServerSyncTests: XCTestCase {
         XCTAssertEqual(store.playlists.values.map(\.name), ["Big"])
     }
 
+    func testAnotherOrResetServerDeletesNothing() async throws {
+        await server.set {
+            $0.starred = ["s1", "s2", "s3"]
+            for i in 1...3 { $0.lists["p\(i)"] = ("List \(i)", ["s\(i)"], 1) }
+        }
+        try await run()
+        XCTAssertEqual(store.playlists.count, 3)
+
+        // Set up again: same address, everything gone.
+        await server.set { $0.starred = []; $0.lists = [:] }
+        try await run()
+        XCTAssertEqual(hearts(), ["s1", "s2", "s3"])
+        XCTAssertEqual(store.playlists.count, 3)
+        XCTAssertTrue(store.playlists.values.allSatisfy { $0.server == nil })
+        let starred = await server.starred
+        XCTAssertEqual(starred, ["s1", "s2", "s3"])
+
+        // Another server, with one playlist and one heart of its own.
+        await server.set { $0.lists["a"] = ("A", ["s1"], 1) }
+        try await run()
+        await server.set { $0.account = "me@two.test"; $0.starred = ["s9"]; $0.lists = ["b": ("B", ["s1"], 1)] }
+        try await run()
+        XCTAssertEqual(hearts(), ["s1", "s2", "s3", "s9"])
+        XCTAssertEqual(Set(store.playlists.values.map(\.name)), ["List 1", "List 2", "List 3", "A", "B"])
+    }
+
     func testOldSavedPlaylistsStillLoad() throws {
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Playlist(name: "Old"))) as? [String: Any])
         json["server"] = nil
@@ -282,6 +309,52 @@ final class ServerSyncTests: XCTestCase {
         let config = try JSONDecoder().decode(SubsonicSourceConfig.self, from: Data(
             #"{"serverURL":"http://nas.test","username":"u","keychainKey":"k","allowsSelfSignedCertificate":false}"#.utf8))
         XCTAssertNotEqual(config.syncsWithServer, false)
+    }
+}
+
+// MARK: - Siri and Shortcuts
+@MainActor
+final class ShortcutTests: XCTestCase {
+    func testActionsPlayTheRightSongs() async throws {
+        let store = LibraryStore.shared, playback = PlaybackService.shared
+        let source = MusicSourceID()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        try TestAudio.wav(seconds: 5).write(to: file)
+        var tracks = (0..<3).map {
+            Track(title: "Shortcut \($0)", source: source, uri: .localFile(path: file.path + "#\($0)"), format: .wav, durationSeconds: 5)
+        }
+        tracks[0] = Track(title: "Shortcut 0", source: source, uri: .localFile(path: file.path), format: .wav, durationSeconds: 5)
+        tracks[0].isFavourited = true
+        store.merge(tracks: tracks, from: source)
+        var playlist = Playlist(name: "Shortcut List")
+        playlist.trackIDs = [tracks[0].id, tracks[2].id]
+        store.save(playlist: playlist)
+        defer {
+            playback.stop()
+            store.delete(playlistID: playlist.id)
+            store.removeTracks(from: source)
+            try? FileManager.default.removeItem(at: file)
+        }
+
+        let found = try await PlaylistQuery().entities(matching: "shortcut l")
+        XCTAssertEqual(found.map(\.id), [playlist.id])
+        let play = PlayPlaylistIntent()
+        play.playlist = found[0]
+        play.shuffle = false
+        _ = try await play.perform()
+        XCTAssertEqual(playback.queue.tracks.map(\.id), playlist.trackIDs)
+
+        _ = try await PlayFavouritesIntent().perform()
+        XCTAssertTrue(playback.queue.tracks.contains { $0.id == tracks[0].id })
+        XCTAssertFalse(playback.queue.tracks.contains { $0.id == tracks[1].id })
+
+        _ = try await ShuffleLibraryIntent().perform()
+        XCTAssertEqual(playback.queue.tracks.count, store.tracks.count)
+
+        XCTAssertEqual(Set(VibeChoice.allCases.map(\.rawValue)).subtracting(LibraryVibe.all.map(\.id)), [])
+        _ = try await SleepTimerIntent().perform()
+        XCTAssertNotNil(playback.sleepTimer)
+        playback.setSleepTimer(nil)
     }
 }
 

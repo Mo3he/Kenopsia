@@ -236,6 +236,7 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
     }
 
     var username: String { config.username }
+    var serverAddress: String { config.serverURL }
 
     /// Address of an API call, for ServerSync.
     func apiURL(_ call: String, _ items: [URLQueryItem]) throws -> URL {

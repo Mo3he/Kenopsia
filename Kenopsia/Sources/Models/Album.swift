@@ -20,4 +20,12 @@ struct Artist: Identifiable, Hashable {
     var name: String
     var albumIDs: [String]
     var artworkCacheKey: String?   // artist banner (MusicBrainz / Last.fm)
+
+    /// Files without tags have no artist.
+    var displayName: String { name.isEmpty ? "Unknown Artist" : name }
+}
+
+extension String {
+    /// A colour that belongs to this text and stays the same between launches, 0 to 1.
+    var stableHue: Double { Double(utf8.reduce(UInt32(5381)) { $0 &* 33 &+ UInt32($1) } % 100) / 100 }
 }

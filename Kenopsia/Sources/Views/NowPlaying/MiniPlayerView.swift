@@ -19,12 +19,14 @@ struct MiniPlayerView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(accent)
-                            .frame(width: 5, height: 5)
-                            .opacity(player.state.status == .playing ? 1 : 0)
+                        if player.state.status == .playing {
+                            Circle()
+                                .fill(accent)
+                                .frame(width: 5, height: 5)
+                        }
                         Text(player.playbackError != nil ? "CAN'T PLAY"
-                             : player.state.status == .buffering ? "LOADING" : "NOW PLAYING")
+                             : player.state.status == .buffering ? "LOADING"
+                             : player.state.status == .paused ? "PAUSED" : "NOW PLAYING")
                             .font(.system(size: 8, weight: .bold))
                             .tracking(1.5)
                             .foregroundStyle(accent)

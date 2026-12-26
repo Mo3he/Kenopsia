@@ -144,9 +144,8 @@ struct MediumNowPlayingView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            ArtworkImageView(data: entry.artworkData, size: 80)
+            ArtworkImageView(data: entry.artworkData, size: 110)
             VStack(alignment: .leading, spacing: 4) {
-                Spacer()
                 if !entry.artist.isEmpty {
                     Text(entry.isPlaying ? "Now Playing" : "Paused")
                         .font(.caption2)
@@ -178,6 +177,7 @@ struct MediumNowPlayingView: View {
                 .buttonStyle(.plain)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
