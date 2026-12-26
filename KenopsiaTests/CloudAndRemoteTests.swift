@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import XCTest
 @testable import Kenopsia
 
@@ -525,6 +526,75 @@ final class NextSongFetchTests: XCTestCase {
         // The feed itself is lost.
         system.mainMixerNode.removeTap(onBus: 0)
         try await moves("after losing the feed")
+    }
+
+    /// A Bluetooth speaker is switched off: the music pauses, and the Lock Screen knows it. iOS
+    /// reports the lost speaker and the stopped engine in either order.
+    func testPausesWhenTheSpeakerIsSwitchedOff() async throws {
+        start(songs: 3, seconds: 20, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing && service.state.positionSeconds > 0.5 }
+        let system = try XCTUnwrap(engine.activePlayer.engine)
+        let speakerLost = {
+            NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(),
+                userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+        }
+        let engineStopped = {
+            system.stop()
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: system)
+        }
+        for order in [[speakerLost, engineStopped], [engineStopped, speakerLost]] {
+            order.forEach { $0() }
+            try await Task.sleep(for: .milliseconds(700))
+            XCTAssertEqual(service.state.status, .paused)
+            XCTAssertFalse(system.isRunning, "iOS shows a pause button while the engine runs")
+            let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+            XCTAssertEqual((info?[MPNowPlayingInfoPropertyPlaybackRate] as? NSNumber)?.doubleValue, 0)
+            let position = service.state.positionSeconds
+            XCTAssertGreaterThan(position, 0.4)
+
+            service.togglePlayPause()
+            try await wait("goes on") { service.state.status == .playing && service.state.positionSeconds > position + 0.3 }
+            XCTAssertLessThan(service.state.positionSeconds, position + 2, "goes on where it was")
+            XCTAssertTrue(service.canShowSpectrum)
+            XCTAssertTrue(engine.activePlayer.isPlaying)
+        }
+        speakerLost()
+        service.next()
+        try await wait("next song") { service.state.status == .playing && service.state.currentTrackID == tracks[1].id }
+        XCTAssertTrue(engine.activePlayer.isPlaying)
+    }
+
+    /// The same in a later song, which was lined up while the one before it played.
+    func testSpeakerSwitchedOffInALaterSong() async throws {
+        for crossfade in [0.0, 1.0] {
+            start(songs: 4, seconds: 5, crossfade: crossfade)
+            try await wait("second song") { service.state.currentTrackID == tracks[1].id && service.state.positionSeconds > 1.5 }
+            let system = try XCTUnwrap(engine.activePlayer.engine)
+            system.stop()
+            try await Task.sleep(for: .milliseconds(100))
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: system)
+            NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(),
+                userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue])
+            try await Task.sleep(for: .milliseconds(700))
+            XCTAssertEqual(service.state.status, .paused, "crossfade \(crossfade)")
+            XCTAssertEqual(service.state.currentTrackID, tracks[1].id, "skipped, crossfade \(crossfade)")
+            XCTAssertFalse(system.isRunning)
+            service.togglePlayPause()
+            try await wait("the third song follows") { service.state.status == .playing && service.state.currentTrackID == tracks[2].id }
+            service.stop()
+        }
+    }
+
+    /// iOS stops the engine while a song plays, and says nothing.
+    func testGoesOnWithTheSameSongAfterASilentStop() async throws {
+        start(songs: 3, seconds: 20, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing && service.state.positionSeconds > 1 }
+        try XCTUnwrap(engine.activePlayer.engine).stop()
+        let position = service.state.positionSeconds
+        try await wait("goes on") { service.state.positionSeconds > position + 0.5 }
+        XCTAssertEqual(service.state.currentTrackID, tracks[0].id)
+        XCTAssertEqual(service.state.status, .playing)
+        XCTAssertTrue(engine.activePlayer.isPlaying)
     }
 
     func testBarsWaitForALateSpeaker() {

@@ -89,7 +89,7 @@ final class AudioEngine {
         player.stop()
         let feeder = SongFeeder(player: player, download: download)
         feeder.onEnd = { [weak self] in
-            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            guard let self, self.hasEnded(player, gen) else { return }
             self.handlePlaybackCompletion()
         }
         feeder.onWaiting = { [weak self] isWaiting in
@@ -109,8 +109,12 @@ final class AudioEngine {
         if let activeFeeder { activeFeeder.pause() } else { activePlayer.pause() }
     }
 
-    /// Stops a feeder from starting the sound by itself, for instance during a phone call.
-    func holdFeeder() { activeFeeder?.pause() }
+    /// Pauses, and switches the sound off as well. What was lined up may be gone afterwards.
+    func suspend() {
+        pause()
+        engine.pause()
+        isRunning = false
+    }
 
     /// Goes on after a pause. False when a downloading song doesn't have enough sound yet.
     func resume() throws -> Bool {
@@ -124,6 +128,8 @@ final class AudioEngine {
     // MARK: - State
     private(set) var isRunning = false
     private var graphBuilt = false
+    /// False when iOS has stopped the engine. What was lined up is gone then.
+    var hasSongLinedUp: Bool { engine.isRunning }
     /// Whether the active player node is wired into the engine graph and can safely be started.
     var isActivePlayerConnected: Bool {
         isRunning && !engine.outputConnectionPoints(for: activePlayer, outputBus: 0).isEmpty
@@ -204,7 +210,9 @@ final class AudioEngine {
         ) { [weak self] _ in
             guard let self, self.isRunning else { return }
             self.isRunning = false
-            try? self.start()
+            // While paused it starts again with the next play. Starting it now makes iOS
+            // think that something is playing, and the Lock Screen shows a pause button.
+            if self.shouldRestart?() ?? true { try? self.start() }
             // Notify PlaybackService so it can reschedule the current track.
             self.onEngineConfigurationChange?()
         }
@@ -213,6 +221,8 @@ final class AudioEngine {
     /// Called when the engine restarts after a configuration change (route switch).
     /// PlaybackService uses this to reschedule the current track from the last known position.
     var onEngineConfigurationChange: (() -> Void)?
+    /// Whether something should be playing. Asked on the main thread.
+    var shouldRestart: (() -> Bool)?
 
     // MARK: - Playback control
     func start() throws {
@@ -285,7 +295,7 @@ final class AudioEngine {
             frameCount: AVAudioFrameCount(remaining), at: nil,
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
-            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            guard let self, self.hasEnded(player, gen) else { return }
             self.handlePlaybackCompletion()
         }
         player.play()
@@ -320,7 +330,7 @@ final class AudioEngine {
         dropFeeder(of: player)
         player.stop()
         player.scheduleFile(file, at: time, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            guard let self, self.hasEnded(player, gen) else { return }
             self.handlePlaybackCompletion()
         }
         player.play()
@@ -407,7 +417,7 @@ final class AudioEngine {
             at: nil,
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
-            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            guard let self, self.hasEnded(player, gen) else { return }
             self.handlePlaybackCompletion()
         }
         if startPlaying { player.play() }
@@ -493,7 +503,7 @@ final class AudioEngine {
            let sentinel = AVAudioPCMBuffer(pcmFormat: sentinelFormat, frameCapacity: 1) {
             sentinel.frameLength = 1
             staging.scheduleBuffer(sentinel, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                guard let self, self.currentGenLocked(for: staging) == stagingGen else { return }
+                guard let self, self.hasEnded(staging, stagingGen) else { return }
                 self.handlePlaybackCompletion()
             }
         }
@@ -525,6 +535,12 @@ final class AudioEngine {
     /// For gapless (no crossfade), performs the player swap immediately on the callback
     /// thread to avoid the latency of a main-actor round trip. PlaybackService is then
     /// notified to update metadata / queue state.
+    /// Whether a song really came to its end. When iOS stops the engine, for instance because a
+    /// speaker was switched off, the player also reports everything that was lined up as played.
+    private func hasEnded(_ player: AVAudioPlayerNode, _ gen: Int) -> Bool {
+        currentGenLocked(for: player) == gen && engine.isRunning && player.isPlaying
+    }
+
     private func handlePlaybackCompletion() {
         lock.lock()
         let ready = stagingIsReady
@@ -556,7 +572,7 @@ final class AudioEngine {
                    let sentinel = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1) {
                     sentinel.frameLength = 1
                     staging.scheduleBuffer(sentinel, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                        guard let self, self.currentGenLocked(for: staging) == newActiveGen else { return }
+                        guard let self, self.hasEnded(staging, newActiveGen) else { return }
                         self.handlePlaybackCompletion()
                     }
                     PLog.engine.debug("handlePlaybackCompletion: sentinel installed sampleRate=\(format.sampleRate, privacy: .public)")

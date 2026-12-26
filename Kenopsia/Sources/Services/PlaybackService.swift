@@ -60,6 +60,11 @@ final class PlaybackService: ObservableObject {
     private var currentPathIsCast = false
     private var settingsObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
+    /// A phone call or something like it paused the music, not the user.
+    private var isInterrupted = false
+    /// The engine was stopped while paused, so the song has to be lined up again before it plays.
+    private var needsReload = false
     /// Seek offset for the AVAudioEngine path. AVAudioPlayerNode.sampleTime resets to 0
     /// whenever a new segment is scheduled, so we add this offset to get the file position.
     private var positionOffset: Double = 0
@@ -133,7 +138,8 @@ final class PlaybackService: ObservableObject {
 
         // Sweep any temp stream files left over from previous sessions. Without
         // this, downloaded remote tracks accumulate in /tmp indefinitely.
-        Task.detached(priority: .utility) { Self.purgeStreamTempFiles() }
+        // Not in the background: that could delete a song that has just started to load.
+        Self.purgeStreamTempFiles()
 
         engine.onTrackDidFinish = { [weak self] in
             Task { @MainActor [weak self] in self?.handleTrackFinished() }
@@ -154,6 +160,9 @@ final class PlaybackService: ObservableObject {
             }
         }
 
+        engine.shouldRestart = { [weak self] in
+            MainActor.assumeIsolated { self?.state.status == .playing || self?.state.status == .buffering }
+        }
         engine.onEngineConfigurationChange = { [weak self] in
             Task { @MainActor [weak self] in self?.handleEngineConfigChange() }
         }
@@ -186,6 +195,7 @@ final class PlaybackService: ObservableObject {
 
         setupRemoteCommandCenter()
         setupInterruptionHandling()
+        setupRouteHandling()
 
         // Persist queue whenever shuffle/repeat/tracks change (debounced via objectWillChange).
         queue.objectWillChange
@@ -629,7 +639,7 @@ final class PlaybackService: ObservableObject {
             downloads[id] = nil
         }
         let names = Set(keep.map { "\(Self.streamTempPrefix)\($0.uuidString)" })
-        Task.detached(priority: .utility) { Self.purgeStreamTempFiles(keeping: names) }
+        Self.purgeStreamTempFiles(keeping: names)
     }
 
     /// Deletes every temporary song file. Called on init
@@ -658,6 +668,7 @@ final class PlaybackService: ObservableObject {
         state.durationSeconds = track.durationSeconds
         playbackError = nil
         needsFullStart = false
+        needsReload = false
         staged = nil
         activeFileURL = nil
         isCrossfading = false
@@ -1154,8 +1165,15 @@ final class PlaybackService: ObservableObject {
     }
 
     private func resumePlayback() {
+        isInterrupted = false
         if needsFullStart {
             play(startAt: state.positionSeconds)
+            return
+        }
+        if needsReload || !engine.hasSongLinedUp, !currentPathIsStream, !currentPathIsAppleMusic, !currentPathIsCast {
+            state.status = .playing
+            handleEngineConfigChange()
+            updateNowPlayingPlaybackRate(1)
             return
         }
         if currentPathIsCast {
@@ -1494,7 +1512,8 @@ final class PlaybackService: ObservableObject {
             if stallTickCount >= 3 {
                 PLog.stall.warning("tickPosition: stall limit reached (nil lastRenderTime) — calling handleTrackFinished")
                 stallTickCount = 0
-                handleTrackFinished()
+                // iOS stopped the sound without saying so: go on with this song, not the next.
+                if engine.hasSongLinedUp { handleTrackFinished() } else { handleEngineConfigChange() }
             }
             return
         }
@@ -1546,7 +1565,8 @@ final class PlaybackService: ObservableObject {
             MPMediaItemPropertyAlbumTitle:       track.album,
             MPMediaItemPropertyPlaybackDuration: track.durationSeconds,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: state.positionSeconds,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            // Also called when a cover or tags arrive, and by then the song may be paused.
+            MPNowPlayingInfoPropertyPlaybackRate: state.status == .paused || state.status == .stopped ? 0.0 : 1.0,
             MPMediaItemPropertyMediaType: MPMediaType.music.rawValue
         ]
         let resolvedKey = artworkKey ?? track.artworkCacheKey
@@ -1647,18 +1667,24 @@ final class PlaybackService: ObservableObject {
         guard !currentPathIsStream, !currentPathIsAppleMusic, !currentPathIsCast,
               !isResolving, !needsFullStart,
               state.status != .stopped,
-              let track = queue.currentTrack, let url = activeFileURL else { return }
-
+              let track = queue.currentTrack else { return }
+        // Paused: line the song up again when it is wanted.
+        needsReload = state.status == .paused
+        if needsReload { staged = nil; return }
         let position = state.positionSeconds
-        let wasPlaying = state.status != .paused
+        // Still downloading: start again from here.
+        guard let url = activeFileURL else { return play(startAt: position) }
+
         staged = nil
         isCrossfading = false
         Task {
             guard let file = try? AVAudioFile(forReading: url) else {
                 // Still downloading: start again from here.
-                if wasPlaying { play(startAt: position) } else { needsFullStart = true }
+                play(startAt: position)
                 return
             }
+            // Paused in the meantime.
+            guard state.status != .paused else { needsReload = true; return }
             do {
                 try engine.resumeActivePlayer(at: position, in: file)
                 // resumeActivePlayer reschedules from `position`, which resets the
@@ -1669,9 +1695,6 @@ final class PlaybackService: ObservableObject {
                 // and every transition after a route change is a hard cut.
                 positionOffset = position
                 crossfadeTriggeredForCurrentTrack = false
-                if !wasPlaying {
-                    engine.activePlayer.pause()
-                }
                 // The engine restart cleared the staging node's scheduled buffers, so
                 // the next track has to be pre-scheduled again. Without this the
                 // staging player is empty and the crossfade fades into silence.
@@ -1685,9 +1708,7 @@ final class PlaybackService: ObservableObject {
                 streamPlayer.replaceCurrentItem(with: item)
                 streamPlayer.volume = state.volume
                 await streamPlayer.seek(to: CMTime(seconds: position, preferredTimescale: 1000))
-                if wasPlaying {
-                    streamPlayer.play()
-                }
+                streamPlayer.play()
                 observeStreamPlayer(track: track)
             }
         }
@@ -1711,18 +1732,14 @@ final class PlaybackService: ObservableObject {
                 switch type {
                 case .began:
                     // System paused our audio (phone call, Siri, etc.)
-                    if self.isResolving {
-                        self.pause()
-                    } else if self.state.status == .playing || self.state.status == .buffering {
-                        self.engine.holdFeeder()
-                        self.state.status = .paused
-                        self.updateNowPlayingPlaybackRate(0)
-                    }
+                    guard self.state.status == .playing || self.state.status == .buffering else { return }
+                    self.isInterrupted = true
+                    self.pause()
                 case .ended:
                     // Check if we should resume
                     let options = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                     let shouldResume = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
-                    if shouldResume && self.state.status == .paused {
+                    if shouldResume, self.isInterrupted, self.state.status == .paused {
                         self.resumePlayback()
                     }
                 @unknown default:
@@ -1730,6 +1747,34 @@ final class PlaybackService: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Speakers and headphones
+    /// Pauses when the speaker or headphones that were playing are gone.
+    private func setupRouteHandling() {
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let value = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+                  AVAudioSession.RouteChangeReason(rawValue: value) == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated { self?.handleSpeakerLost() }
+        }
+    }
+
+    private func handleSpeakerLost() {
+        // Apple Music does this itself, and a Google speaker has nothing to do with it.
+        guard !currentPathIsCast, !currentPathIsAppleMusic else { return }
+        // Not a phone call: the music stays paused until someone presses play.
+        isInterrupted = false
+        guard state.status != .stopped else { return }
+        if state.status != .paused { pause() }
+        if !currentPathIsStream {
+            engine.suspend()
+            needsReload = true
+            staged = nil
+        }
+        updateNowPlayingPlaybackRate(0)
+        writeStateToAppGroupNow()
     }
 
     // MARK: - App Group state (for widget and launch restore)
