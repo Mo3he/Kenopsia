@@ -49,6 +49,14 @@ final class Queue: ObservableObject, Codable {
         }
     }
 
+    /// Places in `tracks` still to come, in the order they'll play.
+    var upcomingIndices: [Int] {
+        if shuffleMode == .on, let position = shuffledOrder.firstIndex(of: currentIndex) {
+            return shuffledOrder.dropFirst(position + 1).filter(tracks.indices.contains)
+        }
+        return Array(tracks.indices.dropFirst(currentIndex + 1))
+    }
+
     // MARK: - Mutations
     func play(track: Track) {
         if let idx = tracks.firstIndex(of: track) {

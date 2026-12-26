@@ -142,27 +142,7 @@ final class LibraryViewModel: ObservableObject {
     // MARK: - Smart playlists
     func resolve(smartPlaylist: Playlist) -> [Track] {
         guard smartPlaylist.kind == .smart else { return [] }
-        let allTracks = Array(store.tracks.values)
-        let matched = allTracks.filter { track in
-            let results = smartPlaylist.rules.map { SmartPlaylistEvaluator.evaluate(rule: $0, track: track) }
-            return smartPlaylist.ruleOperator == .all
-                ? results.allSatisfy { $0 }
-                : results.contains { $0 }
-        }
-        // Apply sort before the count limit
-        let sorted: [Track]
-        switch smartPlaylist.limit?.sortBy {
-        case .mostPlayed:     sorted = matched.sorted { $0.playCount > $1.playCount }
-        case .leastPlayed:    sorted = matched.sorted { $0.playCount < $1.playCount }
-        case .recentlyAdded:  sorted = matched.sorted { $0.dateAdded > $1.dateAdded }
-        case .recentlyPlayed: sorted = matched.sorted {
-            ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast)
-        }
-        case .title:          sorted = matched.sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
-        case .random:         sorted = matched.shuffled()
-        case nil:             sorted = matched
-        }
-        return Array(sorted.prefix(smartPlaylist.limit?.count ?? Int.max))
+        return smartPlaylist.songs(in: store.tracks)
     }
 
     // MARK: - Filter
@@ -206,6 +186,35 @@ extension [Track] {
         case .dateAdded:      sorted { $0.dateAdded > $1.dateAdded }
         case .recentlyPlayed: sorted { ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast) }
         }
+    }
+}
+
+// MARK: - Playlist songs
+extension Playlist {
+    /// The songs in this playlist. A smart playlist works them out from its rules.
+    func songs(in library: [UUID: Track]) -> [Track] {
+        guard kind == .smart else { return trackIDs.compactMap { library[$0] } }
+        let allTracks = Array(library.values)
+        let matched = allTracks.filter { track in
+            let results = rules.map { SmartPlaylistEvaluator.evaluate(rule: $0, track: track) }
+            return ruleOperator == .all
+                ? results.allSatisfy { $0 }
+                : results.contains { $0 }
+        }
+        // Apply sort before the count limit
+        let sorted: [Track]
+        switch limit?.sortBy {
+        case .mostPlayed:     sorted = matched.sorted { $0.playCount > $1.playCount }
+        case .leastPlayed:    sorted = matched.sorted { $0.playCount < $1.playCount }
+        case .recentlyAdded:  sorted = matched.sorted { $0.dateAdded > $1.dateAdded }
+        case .recentlyPlayed: sorted = matched.sorted {
+            ($0.lastPlayedAt ?? .distantPast) > ($1.lastPlayedAt ?? .distantPast)
+        }
+        case .title:          sorted = matched.sorted { $0.title.localizedCompare($1.title) == .orderedAscending }
+        case .random:         sorted = matched.shuffled()
+        case nil:             sorted = matched
+        }
+        return Array(sorted.prefix(limit?.count ?? Int.max))
     }
 }
 

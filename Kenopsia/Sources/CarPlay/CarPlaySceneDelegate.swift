@@ -158,7 +158,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
     /// reconnect until the head unit is unplugged.
     private func refreshNowPlayingButtonAvailability() {
         let q = PlaybackService.shared.queue
-        let hasUpcoming = q.currentIndex + 1 < q.tracks.count
+        let hasUpcoming = !q.upcomingIndices.isEmpty
         let hasAlbumContext = (q.currentTrack?.album.isEmpty == false)
         let np = CPNowPlayingTemplate.shared
         if np.isUpNextButtonEnabled != hasUpcoming { np.isUpNextButtonEnabled = hasUpcoming }
@@ -420,7 +420,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
         }
         let (limited, hiddenCount) = Self.limitedForDisplay(playlists)
         let items: [CPListItem] = limited.map { playlist in
-            let count = playlist.trackIDs.count
+            let count = playlist.songs(in: store.tracks).count
             let item = CPListItem(
                 text: playlist.name,
                 detailText: "\(count) song\(count == 1 ? "" : "s")"
@@ -646,7 +646,7 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
     // MARK: - Playlist drill-down
 
     private func pushPlaylist(_ playlist: Playlist, store: LibraryStore) {
-        let playlistTracks = playlist.trackIDs.compactMap { store.tracks[$0] }
+        let playlistTracks = playlist.songs(in: store.tracks)
         guard !playlistTracks.isEmpty else { return }
 
         let playAll = CPListItem(
@@ -900,19 +900,19 @@ extension CarPlaySceneDelegate: CPNowPlayingTemplateObserver {
     private func handleUpNextTapped() {
         guard let interfaceController else { return }
         let q = PlaybackService.shared.queue
-        let upcoming = Array(q.tracks.dropFirst(q.currentIndex + 1).prefix(CPListTemplate.maximumItemCount))
+        let places = Array(q.upcomingIndices.prefix(CPListTemplate.maximumItemCount))
+        let upcoming = places.map { q.tracks[$0] }
         guard !upcoming.isEmpty else {
             refreshNowPlayingButtonAvailability()
             return
         }
-        let baseIndex = q.currentIndex + 1
         let items: [CPListItem] = upcoming.enumerated().map { (i, track) in
             let item = CPListItem(text: displayTitle(for: track),
                                   detailText: track.artist.isEmpty ? nil : track.artist)
             applyArtwork(trackArtworkKey(for: track), to: item)
             item.handler = { _, completion in
                 Task { @MainActor in
-                    PlaybackService.shared.skipTo(index: baseIndex + i)
+                    PlaybackService.shared.skipTo(index: places[i])
                     completion()
                 }
             }
