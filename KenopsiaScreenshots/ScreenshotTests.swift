@@ -168,7 +168,7 @@ final class ScreenshotTests: XCTestCase {
         // Tap rows by title rather than by index: the action bar appears after the
         // first selection and shifts everything below it, so positional taps land
         // on the wrong rows.
-        for title in ["After Midnight", "Bloom", "Blackout"] {
+        for title in ["Bloom", "Tide Pool", "Coastal"] {
             let row = app.staticTexts[title].firstMatch
             if row.waitForExistence(timeout: 2) {
                 row.tap()
