@@ -39,6 +39,7 @@ struct SourcesView: View {
 // MARK: - SourceRowView
 struct SourceRowView: View {
     let source: MusicSource
+    @EnvironmentObject var sources: SourceViewModel
     var body: some View {
         HStack(spacing: 14) {
             ZStack {
@@ -51,24 +52,36 @@ struct SourceRowView: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(source.displayName).font(.subheadline).fontWeight(.semibold)
-                HStack(spacing: 6) {
-                    Text(source.kind.displayName).font(.caption).foregroundStyle(.secondary)
-                    if source.trackCount > 0 {
-                        Text("\u{00B7}").font(.caption).foregroundStyle(.tertiary)
-                        Text("\(source.trackCount) tracks").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let date = source.lastScanDate {
-                        Text("\u{00B7}").font(.caption).foregroundStyle(.tertiary)
-                        Text(date, style: .relative).font(.caption).foregroundStyle(.tertiary)
-                    }
-                }
+                Text(source.kind.displayName).font(.caption).foregroundStyle(.secondary)
+                status.font(.caption)
             }
             Spacer()
             if !source.isEnabled {
                 Image(systemName: "pause.circle.fill").foregroundStyle(.tertiary).font(.caption)
+                    .accessibilityLabel("Turned off")
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Second line: what the source is doing, what went wrong, or what it holds.
+    @ViewBuilder
+    private var status: some View {
+        switch sources.scanStatus[source.id] {
+        case .scanning:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Scanning…").foregroundStyle(.secondary)
+            }
+        case .failed(let message):
+            Text(message).foregroundStyle(.red)
+        case nil:
+            if let date = source.lastScanDate {
+                Text("\(source.trackCount) track\(source.trackCount == 1 ? "" : "s") · scanned \(date, format: .relative(presentation: .named))")
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
@@ -101,6 +114,8 @@ struct WiFiTransferRow: View {
                     else      { sources.stopWiFiTransfer()  }
                 }
             ))
+            .labelsHidden()
+            .accessibilityLabel("Receive Files via Wi-Fi")
         }
         .padding(.vertical, 2)
     }
@@ -287,8 +302,13 @@ struct SourceDetailView: View {
             }
         case .cloud(let cfg):
             Section(cfg.provider.displayName) {
-                if cfg.isConnected {
-                    Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                if cfg.provider == .iCloud {
+                    // Added before iCloud sources had a folder: they could never find anything.
+                    Text("Choose the iCloud Drive folder that holds your music.")
+                        .foregroundStyle(.secondary)
+                    Button("Choose Folder") { showingFilePicker = true }
+                } else if cfg.isConnected {
+                    Label("Key saved", systemImage: "key.fill").foregroundStyle(.secondary)
                     if !cfg.accountID.isEmpty {
                         Text(cfg.accountID).font(.caption).foregroundStyle(.secondary)
                     }
@@ -299,9 +319,6 @@ struct SourceDetailView: View {
                         c.keychainKey = ""
                         source.config = .cloud(c)
                     }
-                } else if cfg.provider == .iCloud {
-                    Label("Uses your iCloud account — no sign-in needed", systemImage: "checkmark.circle")
-                        .foregroundStyle(.secondary)
                 } else if cfg.provider == .backblaze {
                     LabeledContent("Key ID") {
                         Text(cfg.accountID.isEmpty ? "Not set" : cfg.accountID)
@@ -382,7 +399,7 @@ struct AddRadioStationView: View {
                 TextField("Genre (optional)", text: $genre)
             }
             Section {
-                Text("Paste the direct stream URL — MP3, AAC, HLS or Icecast are all supported.")
+                Text("Paste the direct stream URL. MP3, AAC, HLS and Icecast all work.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -410,13 +427,17 @@ struct AddRadioStationView: View {
 
 // MARK: - AddSourceView  (step 1 wrapper)
 struct AddSourceView: View {
+    // Read outside the NavigationStack, so it closes the whole sheet. Inside a pushed
+    // screen, dismiss() would only go back one step.
+    @Environment(\.dismiss) private var closeSheet
     var body: some View {
-        NavigationStack { SourceTypePickerView() }
+        NavigationStack { SourceTypePickerView(onAdded: { closeSheet() }) }
     }
 }
 
 // MARK: - SourceTypePickerView  (step 1: choose kind)
 struct SourceTypePickerView: View {
+    let onAdded: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     private struct SourceOption: Identifiable {
@@ -437,7 +458,7 @@ struct SourceTypePickerView: View {
 
     var body: some View {
         List(options) { option in
-            NavigationLink(destination: AddSourceConfigView(kind: option.kind)) {
+            NavigationLink(destination: AddSourceConfigView(kind: option.kind, onAdded: onAdded)) {
                 HStack(spacing: 16) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -467,7 +488,7 @@ struct SourceTypePickerView: View {
 // MARK: - AddSourceConfigView  (step 2: configure, then add)
 struct AddSourceConfigView: View {
     let kind: MusicSourceKind
-    @Environment(\.dismiss) private var dismiss
+    let onAdded: () -> Void
     @EnvironmentObject var sources: SourceViewModel
 
     @State private var displayName = ""
@@ -475,11 +496,11 @@ struct AddSourceConfigView: View {
     // Folder picker dispatch (a single .fileImporter handles both kinds;
     // stacking two .fileImporter modifiers on the same view causes one to be
     // silently ignored by SwiftUI).
-    private enum FolderPickerTarget: Identifiable {
-        case local, smb
-        var id: Int { self == .local ? 0 : 1 }
-    }
-    @State private var folderPickerTarget: FolderPickerTarget?
+    private enum FolderPickerTarget { case local, smb }
+    @State private var folderPickerTarget: FolderPickerTarget = .local
+    // Separate from the target: SwiftUI turns this off before it reports the chosen
+    // folder, and the target must still be known at that point.
+    @State private var isPickingFolder = false
 
     // Local
     @State private var localBookmark: Data?
@@ -490,6 +511,7 @@ struct AddSourceConfigView: View {
     @State private var subURL = ""
     @State private var subUsername = ""
     @State private var subPassword = ""
+    @State private var subAllowsSelfSigned = false
 
     // NAS
     @State private var nasHost = ""
@@ -512,14 +534,14 @@ struct AddSourceConfigView: View {
     var body: some View {
         Form {
             Section("Name") {
-                TextField(kind.defaultDisplayName, text: $displayName)
+                TextField(defaultName, text: $displayName)
             }
             configFields
             if kind == .subsonic || (kind == .nas && nasProtocol == .dlna) {
                 testConnectionSection
             }
             Section {
-                Button { addSource(); dismiss() } label: {
+                Button { addSource(); onAdded() } label: {
                     HStack {
                         Spacer()
                         Text("Add \(kind.displayName)").fontWeight(.semibold)
@@ -532,29 +554,22 @@ struct AddSourceConfigView: View {
         .navigationTitle("Configure")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(
-            isPresented: Binding(
-                get: { folderPickerTarget != nil },
-                set: { if !$0 { folderPickerTarget = nil } }
-            ),
+            isPresented: $isPickingFolder,
             allowedContentTypes: [.folder],
             allowsMultipleSelection: false
         ) { result in
-            let target = folderPickerTarget
-            folderPickerTarget = nil
             guard case .success(let urls) = result, let url = urls.first else { return }
             _ = url.startAccessingSecurityScopedResource()
             let bookmark = try? url.bookmarkData(
                 options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil
             )
-            switch target {
+            switch folderPickerTarget {
             case .local:
                 localFolderName = url.lastPathComponent
                 localBookmark = bookmark
             case .smb:
                 nasFolderName = url.lastPathComponent
                 nasBookmark = bookmark
-            case .none:
-                break
             }
             url.stopAccessingSecurityScopedResource()
         }
@@ -570,7 +585,7 @@ struct AddSourceConfigView: View {
                           systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 }
                 Button(localBookmark == nil ? "Choose Folder" : "Change Folder") {
-                    folderPickerTarget = .local
+                    pickFolder(for: .local)
                 }
                 Toggle("Watch for Changes", isOn: $watchForChanges)
             }
@@ -585,6 +600,12 @@ struct AddSourceConfigView: View {
                     .onChange(of: subUsername) { _, _ in connectionStatus = .idle }
                 SecureField("Password", text: $subPassword)
                     .onChange(of: subPassword) { _, _ in connectionStatus = .idle }
+            }
+            Section {
+                Toggle("Allow self-signed certificate", isOn: $subAllowsSelfSigned)
+                    .onChange(of: subAllowsSelfSigned) { _, _ in connectionStatus = .idle }
+            } footer: {
+                Text("Only for your own server at home. Leave this off for servers on the internet.")
             }
 
         case .nas:
@@ -649,7 +670,7 @@ struct AddSourceConfigView: View {
                               systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     }
                     Button(nasBookmark == nil ? "Choose Folder" : "Change Folder") {
-                        folderPickerTarget = .smb
+                        pickFolder(for: .smb)
                     }
                 } header: {
                     Text("Music Folder")
@@ -677,9 +698,17 @@ struct AddSourceConfigView: View {
             }
             if cloudProvider == .iCloud {
                 Section {
-                    Label("Uses your Apple ID. No sign-in required.",
-                          systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                    if localBookmark != nil {
+                        Label(localFolderName.isEmpty ? "Folder selected" : localFolderName,
+                              systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    Button(localBookmark == nil ? "Choose Folder" : "Change Folder") {
+                        pickFolder(for: .local)
+                    }
+                } header: {
+                    Text("Music Folder")
+                } footer: {
+                    Text("Pick the iCloud Drive folder that holds your music. Songs that aren't on this device yet download when you play them.")
                 }
             } else if cloudProvider == .backblaze {
                 Section("Backblaze B2 Credentials") {
@@ -748,14 +777,23 @@ struct AddSourceConfigView: View {
         case .webRadio, .wifiTransfer, .appleMusic: return true
         case .cloud:
             switch cloudProvider {
-            case .iCloud:    return true
+            case .iCloud:    return localBookmark != nil
             case .backblaze: return !b2AccountID.isEmpty && !b2AppKey.isEmpty
             }
         }
     }
 
+    private var defaultName: String {
+        kind == .cloud ? cloudProvider.displayName : kind.defaultDisplayName
+    }
+
+    private func pickFolder(for target: FolderPickerTarget) {
+        folderPickerTarget = target
+        isPickingFolder = true
+    }
+
     private func addSource() {
-        let name = displayName.isEmpty ? kind.defaultDisplayName : displayName
+        let name = displayName.isEmpty ? defaultName : displayName
         let config: MusicSourceConfig
         switch kind {
         case .local:
@@ -766,7 +804,8 @@ struct AddSourceConfigView: View {
             config = .subsonic(SubsonicSourceConfig(
                 serverURL: subURL.trimmingCharacters(in: .whitespacesAndNewlines),
                 username: subUsername,
-                keychainKey: key
+                keychainKey: key,
+                allowsSelfSignedCertificate: subAllowsSelfSigned
             ))
         case .nas:
             var nasCfg = NASSourceConfig()
@@ -784,16 +823,17 @@ struct AddSourceConfigView: View {
             var cfg = CloudSourceConfig(provider: cloudProvider)
             switch cloudProvider {
             case .iCloud:
-                cfg.isConnected = true
-                cfg.accountID = "iCloud Drive"
+                // iOS only lets an app read the iCloud Drive folders the user picks, so
+                // this is a chosen folder like any other.
+                config = .local(LocalSourceConfig(bookmarkData: localBookmark))
             case .backblaze:
                 let key = "b2_\(UUID().uuidString)"
                 try? KeychainHelper.shared.save(key: key, value: b2AppKey)
                 cfg.accountID = b2AccountID
                 cfg.keychainKey = key
                 cfg.isConnected = true
+                config = .cloud(cfg)
             }
-            config = .cloud(cfg)
         case .wifiTransfer:
             config = .wifiTransfer(WiFiTransferConfig())
         case .appleMusic:
@@ -830,9 +870,14 @@ struct AddSourceConfigView: View {
         ]
         guard let url = comps.url else { connectionStatus = .failure("Could not build request URL"); return }
         do {
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                connectionStatus = .failure("HTTP error from server"); return
+            // Test the same way the source will connect, self-signed setting included.
+            let session = SubsonicSourceAdapter.makeSession(
+                serverURL: comps.string ?? "", allowsSelfSigned: subAllowsSelfSigned
+            )
+            let (data, response) = try await session.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else {
+                connectionStatus = .failure(SourceError.serverError(status: status).localizedDescription); return
             }
             struct Ping: Decodable {
                 struct Body: Decodable { let status: String; let version: String }
@@ -840,12 +885,12 @@ struct AddSourceConfigView: View {
                 enum CodingKeys: String, CodingKey { case subsonicResponse = "subsonic-response" }
             }
             if let p = try? JSONDecoder().decode(Ping.self, from: data), p.subsonicResponse.status == "ok" {
-                connectionStatus = .success("Connected — Subsonic API v\(p.subsonicResponse.version)")
+                connectionStatus = .success("Connected")
             } else {
                 connectionStatus = .failure("Wrong username or password")
             }
         } catch {
-            connectionStatus = .failure(error.localizedDescription)
+            connectionStatus = .failure(SourceError.message(for: error))
         }
     }
 
@@ -900,7 +945,7 @@ extension MusicSourceKind {
 
     var defaultDisplayName: String {
         switch self {
-        case .local:        "On This iPhone"
+        case .local:        UIDevice.current.userInterfaceIdiom == .pad ? "On This iPad" : "On This iPhone"
         case .nas:          "My NAS"
         case .subsonic:     "Navidrome"
         case .webRadio:     "Web Radio"
@@ -1080,7 +1125,7 @@ struct NASFolderPickerSection: View {
                 containers = try await adapter.listContainers(parentID: parentID)
                 isLoading = false
             } catch {
-                self.error = error.localizedDescription
+                self.error = SourceError.message(for: error)
                 isLoading = false
             }
         }

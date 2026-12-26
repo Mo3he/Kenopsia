@@ -16,10 +16,17 @@ final class SourceViewModel: ObservableObject {
     private var localScopeURLs: [MusicSourceID: URL] = [:]
     // Active scan tasks — stored so they can be cancelled by the user.
     private var scanTasks: [MusicSourceID: Task<Void, Never>] = [:]
+    // Adapter registration runs on the resolver actor. A scan started straight after
+    // adding a source waits for it, or it would report "Adapter not registered".
+    private var registrationTasks: [MusicSourceID: Task<Void, Never>] = [:]
     private let resolver: SourceResolver
     private var wifiService: WiFiTransferService?
     private var wifiUploadObserver: NSObjectProtocol?
     private let defaults = UserDefaults(suiteName: "group.net.mohome.kenopsia")
+
+    /// What the last scan of each source is doing or how it ended, for the source list.
+    enum ScanStatus: Equatable { case scanning, failed(String) }
+    @Published private(set) var scanStatus: [MusicSourceID: ScanStatus] = [:]
 
     // Weak ref to library for scanning — injected after init to avoid circular dependency
     weak var libraryViewModel: LibraryViewModel?
@@ -42,6 +49,10 @@ final class SourceViewModel: ObservableObject {
     func update(source: MusicSource) {
         guard let idx = sources.firstIndex(where: { $0.id == source.id }) else { return }
         let old = sources[idx]
+        var source = source
+        // The edit screen works on a copy that may be older than the last scan.
+        source.trackCount = old.trackCount
+        source.lastScanDate = old.lastScanDate
         sources[idx] = source
         registerAdapter(for: source)
         // If the local/SMB folder bookmark changed, drop the cached security-scoped URL
@@ -75,6 +86,7 @@ final class SourceViewModel: ObservableObject {
     func cancelScan(for sourceID: MusicSourceID) {
         scanTasks[sourceID]?.cancel()
         scanTasks.removeValue(forKey: sourceID)
+        scanStatus.removeValue(forKey: sourceID)
     }
 
     func delete(sourceID: MusicSourceID) {
@@ -105,16 +117,28 @@ final class SourceViewModel: ObservableObject {
             completion?("Source is disabled")
             return
         }
+        scanStatus[source.id] = .scanning
         // Cancel any existing scan for this source before starting a new one.
         scanTasks[source.id]?.cancel()
         let task = Task {
-            defer { scanTasks.removeValue(forKey: source.id) }
+            // Report the outcome to the caller and to the source list. A scan replaced by a
+            // newer one must not touch the newer one's entries.
+            var problem: String?
+            let completion: (String) -> Void = { text in completion?(text) }
+            let fail: (String) -> Void = { text in problem = text; completion(text) }
+            defer {
+                if !Task.isCancelled {
+                    scanTasks.removeValue(forKey: source.id)
+                    scanStatus[source.id] = problem.map { .failed($0) }
+                }
+            }
+            await registrationTasks[source.id]?.value
             do {
                 let tracks: [Track]
                 switch source.config {
                 case .local(let cfg):
                     guard let bookmark = cfg.bookmarkData else {
-                        completion?("No folder selected. Tap 'Choose Folder' first.")
+                        fail("No folder selected. Tap Choose Folder first.")
                         return
                     }
                     var stale = false
@@ -139,11 +163,17 @@ final class SourceViewModel: ObservableObject {
                         LibraryStore.shared.removeTracks(from: source.id)
                         return
                     }
+                    // A cancelled scan only saw some of the files; don't remove the rest.
+                    try Task.checkCancellation()
                     self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable)
+                    guard rootReachable else {
+                        fail("Can't open the folder. Choose it again.")
+                        return
+                    }
 
                 case .subsonic:
                     guard let adapter = await resolver.adapter(for: source.id) as? SubsonicSourceAdapter else {
-                        completion?("Adapter not registered. Try removing and re-adding this source.")
+                        fail(SourceError.adapterNotFound.localizedDescription)
                         return
                     }
                     tracks = try await adapter.fetchTracks()
@@ -155,7 +185,7 @@ final class SourceViewModel: ObservableObject {
                     switch cfg.protocol_ {
                     case .dlna:
                         guard let adapter = await resolver.adapter(for: source.id) as? NASSourceAdapter else {
-                            completion?("Adapter not registered")
+                            fail(SourceError.adapterNotFound.localizedDescription)
                             return
                         }
                         tracks = try await adapter.fetchTracks()
@@ -164,7 +194,7 @@ final class SourceViewModel: ObservableObject {
                         self.safelyPrune(sourceID: source.id, fetched: tracks)
                     case .smb:
                         guard let bookmark = cfg.smbBookmarkData else {
-                            completion?("No folder selected. Tap 'Choose Folder' first.")
+                            fail("No folder selected. Tap Choose Folder first.")
                             return
                         }
                         var stale = false
@@ -187,6 +217,7 @@ final class SourceViewModel: ObservableObject {
                             LibraryStore.shared.removeTracks(from: source.id)
                             return
                         }
+                        try Task.checkCancellation()
                         self.safelyPrune(sourceID: source.id, fetched: tracks, rootReachable: rootReachable)
                     }
 
@@ -213,7 +244,7 @@ final class SourceViewModel: ObservableObject {
 
                 case .cloud:
                     guard let adapter = await resolver.adapter(for: source.id) as? CloudSourceAdapter else {
-                        completion?("Adapter not registered. Try removing and re-adding this source.")
+                        fail(SourceError.adapterNotFound.localizedDescription)
                         return
                     }
                     tracks = try await adapter.fetchTracks()
@@ -223,7 +254,7 @@ final class SourceViewModel: ObservableObject {
 
                 case .appleMusic:
                     guard let adapter = await resolver.adapter(for: source.id) as? AppleMusicService else {
-                        completion?("Adapter not registered. Try removing and re-adding this source.")
+                        fail(SourceError.adapterNotFound.localizedDescription)
                         return
                     }
                     tracks = try await adapter.fetchTracks()
@@ -234,12 +265,12 @@ final class SourceViewModel: ObservableObject {
                     // would silently delete legitimate library entries.
 
                 default:
-                    completion?("This source type does not support scanning")
+                    completion("This source type does not support scanning")
                     return
                 }
 
                 let count = tracks.count
-                completion?(count == 0 ? "No tracks found" : "Found \(count) track\(count == 1 ? "" : "s")")
+                completion(count == 0 ? "No tracks found" : "Found \(count) track\(count == 1 ? "" : "s")")
 
                 // Persist the track count and scan timestamp so the source row can
                 // show status without querying the full library each render.
@@ -254,9 +285,9 @@ final class SourceViewModel: ObservableObject {
                     await OfflineCacheService.shared.pinSource(source, tracks: tracks, resolver: resolver)
                 }
             } catch is CancellationError {
-                completion?("Scan cancelled")
+                completion("Scan cancelled")
             } catch {
-                completion?("Error: \(error.localizedDescription)")
+                fail(SourceError.message(for: error))
             }
         }
         scanTasks[source.id] = task
@@ -353,16 +384,16 @@ final class SourceViewModel: ObservableObject {
         switch source.config {
         case .subsonic(let config):
             let adapter = SubsonicSourceAdapter(sourceID: source.id, config: config)
-            Task { await resolver.register(adapter: adapter, for: source.id) }
+            registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
         case .nas(let config):
             let adapter = NASSourceAdapter(sourceID: source.id, config: config)
-            Task { await resolver.register(adapter: adapter, for: source.id) }
+            registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
         case .cloud(let config):
             let adapter = CloudSourceAdapter(sourceID: source.id, config: config)
-            Task { await resolver.register(adapter: adapter, for: source.id) }
+            registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
         case .appleMusic(let config):
             let adapter = AppleMusicService(sourceID: source.id, config: config)
-            Task { await resolver.register(adapter: adapter, for: source.id) }
+            registrationTasks[source.id] = Task { await resolver.register(adapter: adapter, for: source.id) }
         default:
             break
         }
@@ -379,9 +410,13 @@ final class SourceViewModel: ObservableObject {
         guard let data = defaults?.data(forKey: "sources"),
               let saved = try? JSONDecoder().decode([MusicSource].self, from: data) else {
             sources = [
-                MusicSource(kind: .local, displayName: "On This iPhone", config: .local(LocalSourceConfig())),
+                MusicSource(kind: .local, displayName: MusicSourceKind.local.defaultDisplayName, config: .local(LocalSourceConfig())),
                 MusicSource(kind: .wifiTransfer, displayName: "Wi-Fi Transfer", config: .wifiTransfer(WiFiTransferConfig())),
             ]
+            // Save now: tracks remember their source's ID, and unsaved defaults get a new
+            // ID at every launch, which would cut uploaded files loose from their source.
+            // Never overwrite saved data that merely failed to decode.
+            if defaults?.data(forKey: "sources") == nil { save() }
             return
         }
         sources = saved
@@ -391,9 +426,9 @@ final class SourceViewModel: ObservableObject {
             save()
         }
         sources.forEach { registerAdapter(for: $0) }
-        // Re-activate security scopes for all local and SMB NAS sources so files are accessible
-        // immediately on launch (not only after the user triggers a scan).
-        sources.filter { $0.kind == .local || ($0.kind == .nas) }.forEach { activateSecurityScope(for: $0) }
+        // Re-activate security scopes for every source with a chosen folder (on device, SMB,
+        // iCloud Drive) so files are accessible immediately on launch, not only after a scan.
+        sources.forEach { activateSecurityScope(for: $0) }
     }
 
     // MARK: - Pruning helpers
