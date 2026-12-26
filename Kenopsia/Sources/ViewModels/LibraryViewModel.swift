@@ -65,16 +65,16 @@ final class LibraryViewModel: ObservableObject {
     var filteredAlbums: [Album] {
         guard !filterText.isEmpty else { return albums }
         return kept {
-            let q = filterText.lowercased()
-            return albums.filter { $0.title.lowercased().contains(q) || $0.artist.lowercased().contains(q) }
+            let q = filterText.searchable
+            return albums.filter { $0.title.searchable.contains(q) || $0.artist.searchable.contains(q) }
         }
     }
 
     var filteredArtists: [Artist] {
         guard !filterText.isEmpty else { return artists }
         return kept {
-            let q = filterText.lowercased()
-            return artists.filter { $0.name.lowercased().contains(q) }
+            let q = filterText.searchable
+            return artists.filter { $0.name.searchable.contains(q) }
         }
     }
 
@@ -84,8 +84,8 @@ final class LibraryViewModel: ObservableObject {
     var filteredGenres: [Genre] {
         guard !filterText.isEmpty else { return genres }
         return kept {
-            let q = filterText.lowercased()
-            return genres.filter { $0.name.lowercased().contains(q) }
+            let q = filterText.searchable
+            return genres.filter { $0.name.searchable.contains(q) }
         }
     }
 
@@ -190,11 +190,11 @@ final class LibraryViewModel: ObservableObject {
     // MARK: - Filter
     private func applyFilter(_ tracks: [Track]) -> [Track] {
         guard !filterText.isEmpty else { return tracks }
-        let q = filterText.lowercased()
+        let q = filterText.searchable
         return tracks.filter {
-            $0.title.lowercased().contains(q)
-            || $0.artist.lowercased().contains(q)
-            || $0.album.lowercased().contains(q)
+            $0.title.searchable.contains(q)
+            || $0.artist.searchable.contains(q)
+            || $0.album.searchable.contains(q)
         }
     }
 }

@@ -114,6 +114,7 @@
 		A80A76AD82B90CE8F566F720 /* LyricsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4A496F5D40C0A22F9E25ADE /* LyricsService.swift */; };
 		A96E2613B231582724DC0C01 /* GoogleCast.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6243C8EF0C95E497EE79FFEF /* GoogleCast.xcframework */; };
 		AA1BE876640AE0832E05ED54 /* vicious_03.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D758312759DECAF123A3F5D6 /* vicious_03.mp3 */; };
+		AFB262F2DA017DED5BCDEC9A /* SearchText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820F5746DDF81814244CF843 /* SearchText.swift */; };
 		AFE72452E4C9D75A0E5800FC /* PhoneConnectivityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF2EEFA4E7D10A6E976090F1 /* PhoneConnectivityService.swift */; };
 		B014E10369BA49E52EDB8859 /* Album.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDCF99530AA34126F5FDD6C /* Album.swift */; };
 		B2273D180944A60D82FC4CC4 /* PlaybackIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 788E07726127ABF877779199 /* PlaybackIntents.swift */; };
@@ -297,6 +298,7 @@
 		7C812E204FF717A049A35239 /* minrs_01.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = minrs_01.mp3; sourceTree = "<group>"; };
 		8021754E837AC35A13D7E8A0 /* album_minrs.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = album_minrs.jpg; sourceTree = "<group>"; };
 		81D102338E8BE89F220D0753 /* CloudFileDownloader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudFileDownloader.swift; sourceTree = "<group>"; };
+		820F5746DDF81814244CF843 /* SearchText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchText.swift; sourceTree = "<group>"; };
 		839E22A26406A54FDE8D7484 /* GoogleSansBold.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = GoogleSansBold.bundle; sourceTree = "<group>"; };
 		85847FA5D2CA86253CA969E8 /* SmartPlaylistEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartPlaylistEditorView.swift; sourceTree = "<group>"; };
 		85FB7A5F768D293773A63BDE /* SongDownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongDownloadTests.swift; sourceTree = "<group>"; };
@@ -762,6 +764,7 @@
 				6B54B4E183BD14D40AB1B143 /* PlaybackService.swift */,
 				15A67097B5F4B5C0CCAD2C95 /* RemoteFileFetcher.swift */,
 				18A87C8CE2B6F2B8E781EF8B /* ScanIndex.swift */,
+				820F5746DDF81814244CF843 /* SearchText.swift */,
 				D5AFC544108510FEFA28EA83 /* ServerAddress.swift */,
 				C32A5D9DC3F5803DAC32699D /* ServerSync.swift */,
 				DAD81A59F9271B553A6F482D /* SongDownload.swift */,
@@ -1135,6 +1138,7 @@
 				94BF7C0FCB97A5DECE29007B /* QueueView.swift in Sources */,
 				04A2B136FF15EFEFDAA68F03 /* RemoteFileFetcher.swift in Sources */,
 				183443899BBD3DD84961E1A7 /* ScanIndex.swift in Sources */,
+				AFB262F2DA017DED5BCDEC9A /* SearchText.swift in Sources */,
 				F52C7DA68B598E81FC6EB3C6 /* SearchView.swift in Sources */,
 				653B65720035895627239540 /* SearchViewModel.swift in Sources */,
 				DBB187170F35AE524211486D /* ServerAddress.swift in Sources */,

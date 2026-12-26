@@ -709,13 +709,13 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
     fileprivate func performSearch(_ query: String) -> ([CPListItem], [Track]) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return ([], []) }
-        let q = trimmed.lowercased()
+        let q = trimmed.searchable
         let store = LibraryStore.shared
 
         let hits = store.tracks.values.filter {
-            $0.title.lowercased().contains(q)
-            || $0.artist.lowercased().contains(q)
-            || $0.album.lowercased().contains(q)
+            $0.title.searchable.contains(q)
+            || $0.artist.searchable.contains(q)
+            || $0.album.searchable.contains(q)
         }
         .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         .prefix(CPListTemplate.maximumItemCount)

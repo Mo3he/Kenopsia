@@ -355,6 +355,23 @@ final class AlbumMatchTests: XCTestCase {
     }
 }
 
+// MARK: - Searching
+
+final class SearchTextTests: XCTestCase {
+    func testTypingDoesntHaveToBeExact() {
+        func finds(_ typed: String, _ name: String) -> Bool { name.searchable.contains(typed.searchable) }
+        for typed in ["dont stop", "Don't Stop", "don’t stop"] {
+            XCTAssertTrue(finds(typed, "Don’t Stop Me Now"), typed)
+            XCTAssertTrue(finds(typed, "Don't Stop Me Now"), typed)
+        }
+        XCTAssertTrue(finds("sigur ros", "Sigur Rós"))
+        XCTAssertTrue(finds("beyoncé", "Beyonce"))
+        XCTAssertTrue(finds("old fashioned", "Good Old‐Fashioned Lover Boy"))
+        XCTAssertTrue(finds("come back... be", "Come Back… Be Here"))
+        XCTAssertFalse(finds("stop", "Start Me Up"))
+    }
+}
+
 // MARK: - Track order
 
 final class TrackOrderTests: XCTestCase {

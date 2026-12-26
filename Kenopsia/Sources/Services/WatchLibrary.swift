@@ -23,7 +23,7 @@ struct WatchLibrary {
         case .artist(let id):
             return albums(of: id).flatMap(\.trackIDs).compactMap { store.tracks[$0] }
         case .search(let text):
-            let words = text.lowercased().split(separator: " ")
+            let words = text.searchable.split(separator: " ")
             guard !words.isEmpty else { return [] }
             return all.filter { track in
                 let haystack = "\(track.title) \(track.artist) \(track.album)".lowercased()
@@ -55,9 +55,9 @@ struct WatchLibrary {
             return cut(store.artists.values.sorted { Self.before($0.name, $1.name) }, Self.row)
         case .search(let text):
             // Artists and albums whose own name matches come before the songs.
-            let words = text.lowercased().split(separator: " ")
+            let words = text.searchable.split(separator: " ")
             guard !words.isEmpty else { return WatchPage(items: [], total: 0) }
-            func matches(_ name: String) -> Bool { words.allSatisfy { name.lowercased().contains($0) } }
+            func matches(_ name: String) -> Bool { words.allSatisfy { name.searchable.contains($0) } }
             let artists = store.artists.values.filter { matches($0.name) }.sorted { Self.before($0.name, $1.name) }.prefix(3)
             let albums = store.albums.values.filter { matches($0.title) }.sorted { Self.before($0.title, $1.title) }.prefix(5)
             return cut(artists.map(Self.row) + albums.map(Self.row) + songs(in: list).map { Self.row($0, subtitle: $0.artist) }) { $0 }

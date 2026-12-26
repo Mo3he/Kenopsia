@@ -31,10 +31,10 @@ final class SearchViewModel: ObservableObject {
             return
         }
         isSearching = true
-        let lower = q.lowercased()
-        trackResults  = store.tracks.values.filter  { $0.matches(query: lower) }
-        albumResults  = store.albums.values.filter  { $0.matches(query: lower) }
-        artistResults = store.artists.values.filter { $0.matches(query: lower) }
+        let text = q.searchable
+        trackResults  = store.tracks.values.filter  { $0.matches(query: text) }
+        albumResults  = store.albums.values.filter  { $0.matches(query: text) }
+        artistResults = store.artists.values.filter { $0.matches(query: text) }
         isSearching = false
     }
 }
@@ -42,21 +42,21 @@ final class SearchViewModel: ObservableObject {
 // MARK: - Search helpers
 private extension Track {
     func matches(query: String) -> Bool {
-        title.lowercased().contains(query)
-        || artist.lowercased().contains(query)
-        || album.lowercased().contains(query)
+        title.searchable.contains(query)
+        || artist.searchable.contains(query)
+        || album.searchable.contains(query)
     }
 }
 
 private extension Album {
     func matches(query: String) -> Bool {
-        title.lowercased().contains(query)
-        || artist.lowercased().contains(query)
+        title.searchable.contains(query)
+        || artist.searchable.contains(query)
     }
 }
 
 private extension Artist {
     func matches(query: String) -> Bool {
-        name.lowercased().contains(query)
+        name.searchable.contains(query)
     }
 }

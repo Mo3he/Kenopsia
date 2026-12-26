@@ -111,7 +111,7 @@ struct PlaylistQuery: EntityStringQuery {
         await all().filter { identifiers.contains($0.id) }
     }
     func entities(matching text: String) async throws -> [PlaylistEntity] {
-        await all().filter { $0.name.localizedCaseInsensitiveContains(text) }
+        await all().filter { $0.name.searchable.contains(text.searchable) }
     }
     func suggestedEntities() async throws -> [PlaylistEntity] { await all() }
 }
