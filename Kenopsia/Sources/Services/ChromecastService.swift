@@ -43,6 +43,8 @@ final class ChromecastService: NSObject, ObservableObject {
         options.suspendSessionsWhenBackgrounded = false
         // Without this, "Stop Casting" only disconnects the phone and the speaker plays on.
         options.stopReceiverApplicationWhenEndingSession = true
+        // Off by default: the buttons would change the silent phone instead of the speaker.
+        options.physicalVolumeButtonsWillControlDeviceVolume = true
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().useDefaultExpandedMediaControls = false
 #endif
