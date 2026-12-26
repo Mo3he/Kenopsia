@@ -128,7 +128,7 @@ actor ArtworkFetchService {
         let query = #"release:"\#(album.escapedForLucene)" AND artist:"\#(artist.escapedForLucene)""#
         comps.queryItems = [
             URLQueryItem(name: "query",  value: query),
-            URLQueryItem(name: "limit",  value: "1"),
+            URLQueryItem(name: "limit",  value: "5"),
             URLQueryItem(name: "fmt",    value: "json")
         ]
         guard let searchURL = comps.url else { return nil }
@@ -137,7 +137,10 @@ actor ArtworkFetchService {
             let (data, response) = try await session.data(from: searchURL)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             let result = try JSONDecoder().decode(MBReleaseSearchResult.self, from: data)
-            guard let mbid = result.releases.first?.id else { return nil }
+            guard let mbid = result.releases.first(where: {
+                AlbumMatch.isSame(artist: artist, album: album,
+                                  foundArtist: $0.artistName, foundAlbum: $0.title)
+            })?.id else { return nil }
 
             // Cover Art Archive front image
             let caaURL = caaBaseURL
@@ -162,7 +165,7 @@ actor ArtworkFetchService {
             URLQueryItem(name: "term",   value: "\(artist) \(album)"),
             URLQueryItem(name: "media",  value: "music"),
             URLQueryItem(name: "entity", value: "album"),
-            URLQueryItem(name: "limit",  value: "1")
+            URLQueryItem(name: "limit",  value: "10")
         ]
         guard let url = comps.url else { return nil }
 
@@ -170,7 +173,11 @@ actor ArtworkFetchService {
             let (data, response) = try await session.data(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             let result = try JSONDecoder().decode(ItunesSearchResult.self, from: data)
-            guard let artURLString = result.results.first?.artworkUrl100 else { return nil }
+            // The search always returns something, so check it's really this album.
+            guard let artURLString = result.results.first(where: {
+                AlbumMatch.isSame(artist: artist, album: album,
+                                  foundArtist: $0.artistName ?? "", foundAlbum: $0.collectionName ?? "")
+            })?.artworkUrl100 else { return nil }
             // Upscale: replace 100x100bb with 600x600bb
             let highResString = artURLString.replacingOccurrences(of: "100x100bb", with: "600x600bb")
             guard let highResURL = URL(string: highResString) else { return nil }
@@ -300,11 +307,57 @@ actor ArtworkFetchService {
     }
 }
 
+// MARK: - AlbumMatch
+/// Decides whether an online search result is the album that was asked for. No cover is
+/// better than somebody else's.
+enum AlbumMatch {
+    static func isSame(artist: String, album: String, foundArtist: String, foundAlbum: String) -> Bool {
+        let wantedArtist = words(artist), gotArtist = words(foundArtist)
+        let wantedAlbum = words(withoutEdition(album)), gotAlbum = words(withoutEdition(foundAlbum))
+        guard !wantedArtist.isEmpty, !gotArtist.isEmpty, !wantedAlbum.isEmpty else { return false }
+        return wantedAlbum == gotAlbum
+            && (contains(gotArtist, wantedArtist) || contains(wantedArtist, gotArtist))
+    }
+
+    /// Drops "(Deluxe Edition)", "[Remastered]" and the "- Single" / "- EP" that iTunes adds.
+    private static func withoutEdition(_ title: String) -> String {
+        let trimmed = title
+            .replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+-\s+(Single|EP)$"#, with: "", options: .regularExpression)
+        return words(trimmed).isEmpty ? title : trimmed
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+            .replacingOccurrences(of: "&", with: " and ")
+            .replacingOccurrences(of: #"['’]"#, with: "", options: .regularExpression)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && $0 != "the" }
+    }
+
+    /// Whole words in a row, so "Night Sky & Dallas" contains "Night Sky" but "Airbourne"
+    /// doesn't contain "Air".
+    private static func contains(_ list: [String], _ part: [String]) -> Bool {
+        guard part.count <= list.count else { return false }
+        return (0...(list.count - part.count)).contains { Array(list[$0..<($0 + part.count)]) == part }
+    }
+}
+
 // MARK: - MusicBrainz response models
 private struct MBReleaseSearchResult: Decodable {
     let releases: [MBRelease]
     struct MBRelease: Decodable {
         let id: String
+        let title: String
+        let artistCredit: [Credit]?
+        var artistName: String {
+            (artistCredit ?? []).map { $0.name + ($0.joinphrase ?? "") }.joined()
+        }
+        struct Credit: Decodable {
+            let name: String
+            let joinphrase: String?
+        }
+        enum CodingKeys: String, CodingKey { case id, title; case artistCredit = "artist-credit" }
     }
 }
 
@@ -312,6 +365,8 @@ private struct MBReleaseSearchResult: Decodable {
 private struct ItunesSearchResult: Decodable {
     let results: [ItunesAlbum]
     struct ItunesAlbum: Decodable {
+        let artistName: String?
+        let collectionName: String?
         let artworkUrl100: String?
     }
 }
