@@ -8,16 +8,17 @@ import Foundation
 actor JellyfinSourceAdapter: MusicServerAdapter {
     let sourceID: MusicSourceID
     nonisolated let session: URLSession
+    nonisolated let address: ServerAddress
     private let config: SubsonicSourceConfig
     private let givenPassword: String?
 
     /// `password` is for trying out a source that isn't saved yet.
-    init(sourceID: MusicSourceID, config: SubsonicSourceConfig, password: String? = nil) {
+    init(sourceID: MusicSourceID, config: SubsonicSourceConfig, password: String? = nil, session: URLSession? = nil) {
         self.sourceID = sourceID
         self.config = config
         givenPassword = password
-        session = SubsonicSourceAdapter.makeSession(serverURL: config.serverURL,
-                                                    allowsSelfSigned: config.allowsSelfSignedCertificate)
+        self.session = session ?? SubsonicSourceAdapter.makeSession(for: config)
+        address = ServerAddress(config: config, session: self.session, check: .jellyfin)
     }
 
     // MARK: - Sign-in
@@ -71,7 +72,7 @@ actor JellyfinSourceAdapter: MusicServerAdapter {
 
     private func send(_ method: String, _ path: String, _ items: [String: String] = [:],
                       body: Data?, token: String?) async throws -> Data {
-        var request = URLRequest(url: try url(path, items))
+        var request = URLRequest(url: try await url(path, items))
         request.httpMethod = method
         request.httpBody = body
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -90,8 +91,8 @@ actor JellyfinSourceAdapter: MusicServerAdapter {
         }
     }
 
-    private func url(_ path: String, _ items: [String: String] = [:]) throws -> URL {
-        guard var comps = URLComponents(string: config.serverURL), comps.host != nil else { throw SourceError.networkUnavailable }
+    private func url(_ path: String, _ items: [String: String] = [:]) async throws -> URL {
+        guard var comps = await URLComponents(string: address.current()), comps.host != nil else { throw SourceError.networkUnavailable }
         while comps.path.hasSuffix("/") { comps.path.removeLast() }
         comps.path += path
         comps.queryItems = items.isEmpty ? nil : items.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -126,14 +127,14 @@ actor JellyfinSourceAdapter: MusicServerAdapter {
     }
 
     func streamURL(for trackID: String, maxBitrate: Int?) async throws -> URL {
-        guard let maxBitrate else { return try url("/Audio/\(trackID)/stream", ["static": "true"]) }
-        return try url("/Audio/\(trackID)/stream.mp3", [
+        guard let maxBitrate else { return try await url("/Audio/\(trackID)/stream", ["static": "true"]) }
+        return try await url("/Audio/\(trackID)/stream.mp3", [
             "audioCodec": "mp3", "audioBitRate": "\(maxBitrate * 1000)", "deviceId": "\(sourceID)",
         ])
     }
 
     func coverArt(id: String) async -> Data? {
-        guard let url = try? url("/Items/\(id)/Images/Primary", ["maxWidth": "1200", "quality": "90"]),
+        guard let url = try? await url("/Items/\(id)/Images/Primary", ["maxWidth": "1200", "quality": "90"]),
               let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.hasPrefix("image/") == true else { return nil }
@@ -143,6 +144,22 @@ actor JellyfinSourceAdapter: MusicServerAdapter {
     func timedLyrics(songID: String) async -> [LyricsLine]? {
         guard let data = try? await ask("/Audio/\(songID)/Lyrics") else { return nil }
         return try? JSONDecoder().decode(JellyfinLyrics.self, from: data).timedLines
+    }
+
+    // MARK: - New music
+    func revision() async throws -> String? {
+        let data = try await ask("/Items", ["includeItemTypes": "Audio", "recursive": "true", "limit": "20",
+                                            "sortBy": "DateCreated,SortName", "sortOrder": "Descending"])
+        let newest = try JSONDecoder().decode(JellyfinSongs.self, from: data)
+        return "\(newest.TotalRecordCount) " + newest.Items.map(\.Id).joined(separator: " ")
+    }
+
+    func startScan() async throws { _ = try await ask("POST", "/Library/Refresh") }
+
+    func isScanning() async throws -> Bool {
+        struct Job: Decodable { let Key: String?, State: String? }
+        let jobs = try JSONDecoder().decode([Job].self, from: await ask("/ScheduledTasks"))
+        return jobs.contains { $0.Key == "RefreshLibrary" && $0.State != "Idle" }
     }
 
     // MARK: - Favourites and playlists

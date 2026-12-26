@@ -27,9 +27,9 @@ Kenopsia/Sources/
   Services/       AudioEngine, PlaybackService, SourceResolver, JellyfinSource, LibraryStore, LibraryScanner,
                   AppleMusicService, ArtworkCache/FetchService, LyricsService,
                   OfflineCacheService, TagWriter, SubsonicModels, DLNABrowser,
-                  ListeningStatsStore, SongDownload, SongFeeder
+                  ListeningStatsStore, SongDownload, SongFeeder, ServerAddress, Lidarr
   ViewModels/     PlayerViewModel, LibraryViewModel, SourceViewModel, SearchViewModel
-  Views/          ContentView + subfolders: Library, NowPlaying, Onboarding, Search, Settings, Sources
+  Views/          ContentView + subfolders: Library, NowPlaying, Onboarding, Search, Settings, Sources, Lidarr
 KenopsiaWidget/   Home Screen widget (now-playing)
 project.yml       XcodeGen project spec
 ROADMAP.md        Feature backlog with implementation notes
@@ -52,6 +52,8 @@ Songs that aren't on the device play while they download: `SongDownload` writes 
 All adapters conform to `protocol MusicSourceAdapter: Actor`. Register via `SourceViewModel.registerAdapter(_:)`. The adapter must implement `fetchTracks() async throws -> [Track]`. `SourceResolver` dispatches URL resolution to the correct adapter at playback time.
 
 Navidrome and Jellyfin both conform to `MusicServerAdapter`, and the songs of both are `.subsonicID`.
+
+A server can have a second address for away from home. Always build a URL from `ServerAddress.current()`, never from `config.serverURL`. `account` stays based on the main address, or syncing would start afresh.
 
 ### LibraryStore (@MainActor)
 

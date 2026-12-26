@@ -292,6 +292,14 @@ final class PlaybackService: ObservableObject {
         writeStateToAppGroupNow()
     }
 
+    /// Takes the songs of a source that is going away out of the queue.
+    func removeFromQueue(sourceID: MusicSourceID) {
+        let places = IndexSet(queue.tracks.indices.filter { queue.tracks[$0].source == sourceID })
+        guard !places.isEmpty else { return }
+        if queue.currentTrack?.source == sourceID { stop() }
+        queue.remove(at: places)
+    }
+
     func togglePlayPause() {
         switch state.status {
         case .playing, .buffering: pause()
@@ -545,7 +553,8 @@ final class PlaybackService: ObservableObject {
         let session = await sourceResolver.downloadSession(for: track)
         if let running = downloads[track.id], running.isRunning { return .download(running) }
         if FileManager.default.fileExists(atPath: tempURL.path) { return .file(tempURL) }
-        let download = SongDownload(from: url, session: session, to: tempURL, cellular: MobileData.setting != .wifiOnly)
+        let download = SongDownload(from: url, session: session, to: tempURL, cellular: MobileData.setting != .wifiOnly,
+                                    renewURL: { [sourceResolver] in await sourceResolver.newURL(for: track, insteadOf: $0) })
         downloads[track.id] = download
         return .download(download)
     }
@@ -557,6 +566,9 @@ final class PlaybackService: ObservableObject {
             return try await use(audio(for: track))
         } catch SourceError.authenticationFailed {
             await sourceResolver.refreshSignIn(for: track)
+            return try await use(audio(for: track))
+        } catch let error as URLError where error.code != .cancelled {
+            guard let url = error.failingURL, await sourceResolver.newURL(for: track, insteadOf: url) != nil else { throw error }
             return try await use(audio(for: track))
         }
     }

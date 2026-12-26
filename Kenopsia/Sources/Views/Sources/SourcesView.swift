@@ -22,6 +22,13 @@ struct SourcesView: View {
                 Section("Wi-Fi Transfer") {
                     WiFiTransferRow()
                 }
+                Section {
+                    NavigationLink { LidarrView() } label: {
+                        Label("Lidarr", systemImage: "square.and.arrow.down.on.square")
+                    }
+                } header: { Text("Music Collection") } footer: {
+                    Text("Manage the albums you want with your own Lidarr server.")
+                }
             }
             .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
             .navigationTitle("Sources")
@@ -166,6 +173,7 @@ struct SourceDetailView: View {
     @State private var isScanningNow = false
     @State private var scanResult: String?
     @State private var showingFilePicker = false
+    @State private var serverScan: Task<Void, Never>?
 
     var body: some View {
         Form {
@@ -190,8 +198,22 @@ struct SourceDetailView: View {
                         }
                     }
                     .disabled(isScanningNow)
+                    if source.config.server != nil, !isScanningNow {
+                        Button {
+                            isScanningNow = true
+                            scanResult = "Your server is looking for new files. This can take a while."
+                            serverScan = Task {
+                                let result = await sources.scanServer(source)
+                                guard !Task.isCancelled else { return }
+                                isScanningNow = false; scanResult = result
+                            }
+                        } label: {
+                            Label("Scan Server Now", systemImage: "externaldrive.badge.plus")
+                        }
+                    }
                     if isScanningNow {
                         Button("Cancel Scan", role: .destructive) {
+                            serverScan?.cancel()
                             sources.cancelScan(for: source.id)
                             isScanningNow = false
                             scanResult = "Scan cancelled"
@@ -200,6 +222,10 @@ struct SourceDetailView: View {
                     }
                     if let result = scanResult {
                         Text(result).font(.caption).foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    if source.config.server != nil {
+                        Text("Kenopsia looks for new music by itself when you open it. Scan Server Now makes your server look for new files first, which only its administrator can do.")
                     }
                 }
             }
@@ -244,12 +270,16 @@ struct SourceDetailView: View {
             } header: { Text("Folder") } footer: { Text(LocalSourceConfig.watchExplanation) }
         case .subsonic, .jellyfin:
             Section("Server") {
-                TextField("https://music.example.com", text: subsonicURLBinding)
+                TextField("Address", text: subsonicURLBinding, prompt: Text(verbatim: "https://music.example.com"))
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                 TextField("Username", text: subsonicUsernameBinding)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 SecureField("Password", text: subsonicPasswordBinding)
             }
+            AwayAddressSection(address: Binding(
+                get: { source.config.server?.awayURL ?? "" },
+                set: { source.config.server?.awayURL = $0.isEmpty ? nil : $0 }
+            ), config: source.config.server, isJellyfin: source.kind == .jellyfin)
             Section {
                 Toggle("Sync Favourites and Playlists", isOn: Binding(
                     get: { source.config.server?.syncsWithServer != false },
@@ -497,6 +527,50 @@ struct SourceTypePickerView: View {
     }
 }
 
+// MARK: - AwayAddressSection
+/// A second address for a server, for when the phone isn't at home.
+struct AwayAddressSection: View {
+    @Binding var address: String
+    let config: SubsonicSourceConfig?
+    let isJellyfin: Bool
+    @State private var isChecking = false
+    @State private var results: [(name: String, isWorking: Bool)] = []
+
+    var body: some View {
+        Section {
+            TextField("Address away from home", text: $address, prompt: Text(verbatim: "https://music.example.com (optional)"))
+                .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                .onChange(of: address) { _, _ in results = [] }
+            if let config, config.usableAwayURL != nil {
+                Button { Task { await check(config) } } label: {
+                    if isChecking {
+                        HStack { ProgressView(); Text("Checking…").foregroundStyle(.secondary) }
+                    } else {
+                        Label("Check Both Addresses", systemImage: "network")
+                    }
+                }
+                .disabled(isChecking)
+                ForEach(results, id: \.name) { result in
+                    Label(result.isWorking ? "\(result.name) address works" : "\(result.name) address doesn\u{2019}t answer from here",
+                          systemImage: result.isWorking ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(result.isWorking ? .green : .orange).font(.subheadline)
+                }
+            }
+        } header: { Text("Away From Home") } footer: {
+            Text("The address of the same server when you\u{2019}re out, for example over a VPN. Kenopsia uses the first address when it answers, and this one when it doesn\u{2019}t. Leave it empty if one address works everywhere.")
+        }
+    }
+
+    private func check(_ config: SubsonicSourceConfig) async {
+        isChecking = true
+        defer { isChecking = false }
+        let server = ServerAddress(config: config, session: SubsonicSourceAdapter.makeSession(for: config),
+                                   check: isJellyfin ? .jellyfin : .subsonic)
+        async let home = server.answers(server.home), away = server.answers(server.away ?? "")
+        results = await [("Home", home), ("Away", away)]
+    }
+}
+
 // MARK: - AddSourceConfigView  (step 2: configure, then add)
 struct AddSourceConfigView: View {
     let kind: MusicSourceKind
@@ -521,6 +595,7 @@ struct AddSourceConfigView: View {
 
     // Subsonic
     @State private var subURL = ""
+    @State private var subAwayURL = ""
     @State private var subUsername = ""
     @State private var subPassword = ""
     @State private var subAllowsSelfSigned = false
@@ -604,7 +679,7 @@ struct AddSourceConfigView: View {
 
         case .subsonic, .jellyfin:
             Section("Server") {
-                TextField("https://music.example.com", text: $subURL)
+                TextField("Address", text: $subURL, prompt: Text(verbatim: "https://music.example.com"))
                     .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                     .onChange(of: subURL) { _, _ in connectionStatus = .idle }
                 TextField("Username", text: $subUsername)
@@ -613,6 +688,8 @@ struct AddSourceConfigView: View {
                 SecureField("Password", text: $subPassword)
                     .onChange(of: subPassword) { _, _ in connectionStatus = .idle }
             }
+            AwayAddressSection(address: $subAwayURL, config: serverConfig(keychainKey: ""), isJellyfin: kind == .jellyfin)
+                .onChange(of: subAwayURL) { _, _ in connectionStatus = .idle }
             Section {
                 Toggle("Allow self-signed certificate", isOn: $subAllowsSelfSigned)
                     .onChange(of: subAllowsSelfSigned) { _, _ in connectionStatus = .idle }
@@ -863,7 +940,8 @@ struct AddSourceConfigView: View {
             serverURL: subURL.trimmingCharacters(in: .whitespacesAndNewlines),
             username: subUsername,
             keychainKey: keychainKey,
-            allowsSelfSignedCertificate: subAllowsSelfSigned
+            allowsSelfSignedCertificate: subAllowsSelfSigned,
+            awayURL: subAwayURL.isEmpty ? nil : subAwayURL
         )
     }
 
@@ -885,7 +963,11 @@ struct AddSourceConfigView: View {
 
     private func testSubsonicConnection() async {
         connectionStatus = .testing
-        guard var comps = URLComponents(string: subURL.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+        // Test the same way the source will connect, self-signed setting included.
+        let config = serverConfig(keychainKey: "")
+        let session = SubsonicSourceAdapter.makeSession(for: config)
+        let address = await ServerAddress(config: config, session: session, check: .subsonic).current()
+        guard var comps = URLComponents(string: address) else {
             connectionStatus = .failure("Invalid URL"); return
         }
         // Preserve any existing base path for reverse-proxy servers (e.g. example.com/music).
@@ -904,10 +986,6 @@ struct AddSourceConfigView: View {
         ]
         guard let url = comps.url else { connectionStatus = .failure("Could not build request URL"); return }
         do {
-            // Test the same way the source will connect, self-signed setting included.
-            let session = SubsonicSourceAdapter.makeSession(
-                serverURL: comps.string ?? "", allowsSelfSigned: subAllowsSelfSigned
-            )
             let (data, response) = try await session.data(from: url)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else {

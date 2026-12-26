@@ -624,6 +624,71 @@ final class RemoveCopiesTests: XCTestCase {
 
 // MARK: - Artist pictures
 final class ArtistPhotoTests: XCTestCase {
+    func testLidarrAdds() async throws {
+        let session = StubProtocol.session()
+        StubProtocol.handler = { request, _ in
+            let json = switch request.url!.path {
+            case "/api/v1/search": #"[{"foreignId":"a","artist":{"artistName":"Ann","artistType":"Person","disambiguation":"","extra":5}},{"foreignId":"b","album":{"title":"One","id":0,"releaseDate":"1998-01-16T00:00:00Z","albumType":"Album","artist":{"artistName":"Bob"}}},{"foreignId":"c","album":{"title":"Two","id":7,"monitored":false,"artist":{"artistName":"Bob","id":3}}}]"#
+            case "/api/v1/rootfolder": #"[{"path":"/m","defaultQualityProfileId":2,"defaultMetadataProfileId":3}]"#
+            case "/api/v1/calendar": #"[{"id":2,"title":"B","releaseDate":"2027-02-01T00:00:00Z"},{"id":1,"title":"A","releaseDate":"2027-01-01T00:00:00Z"}]"#
+            case "/api/v1/queue": #"{"totalRecords":1,"records":[{"id":4,"title":"x","size":200,"sizeleft":50,"status":"downloading"}]}"#
+            default: "[]"
+            }
+            return (request.httpMethod == "POST" ? 201 : 200, "application/json", Data(json.utf8))
+        }
+        let lidarr = Lidarr(address: "nas.test", apiKey: "k", session: session)
+        func body() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: StubProtocol.requests.last!.body) as? [String: Any])
+        }
+        let found = try await lidarr.find("a+b & c")
+        XCTAssertEqual(StubProtocol.requests.last?.request.url?.query, "term=a%2Bb%20%26%20c")
+        XCTAssertEqual(found.map(\.detail), ["Person", "Bob \u{00B7} 1998 \u{00B7} Album", "Bob"])
+
+        try await lidarr.add(found[0], wanting: .future)
+        var sent = try body()
+        XCTAssertEqual(sent["extra"] as? Int, 5, "Lidarr gets back all it said")
+        XCTAssertEqual(sent["rootFolderPath"] as? String, "/m")
+        XCTAssertEqual(sent["qualityProfileId"] as? Int, 2)
+        XCTAssertEqual((sent["addOptions"] as? [String: Any])?["monitor"] as? String, "future")
+
+        try await lidarr.add(found[1])
+        sent = try body()
+        XCTAssertEqual(StubProtocol.requests.last?.request.url?.path, "/api/v1/album")
+        XCTAssertEqual(sent["monitored"] as? Bool, true)
+        XCTAssertEqual(((sent["artist"] as? [String: Any])?["addOptions"] as? [String: Any])?["monitor"] as? String, "none")
+
+        try await lidarr.add(found[2])
+        XCTAssertEqual(StubProtocol.requests.last?.request.url?.path, "/api/v1/album/monitor")
+        XCTAssertEqual(try body()["albumIds"] as? [Int], [7])
+
+        let upcoming = try await lidarr.upcoming()
+        XCTAssertEqual(upcoming.map(\.title), ["A", "B"])
+        XCTAssertTrue(upcoming[0].day?.contains("2027") == true)
+        let downloads = try await lidarr.downloads()
+        XCTAssertEqual(downloads[0].stateName, "75%")
+    }
+
+    func testLidarr() async throws {
+        let session = StubProtocol.session()
+        StubProtocol.handler = { request, _ in
+            guard request.value(forHTTPHeaderField: "X-Api-Key") == "k" else { return (401, "application/json", Data()) }
+            return request.url!.path == "/api/v1/artist"
+                ? (200, "application/json", Data(#"[{"id":1,"artistName":"Ann","images":[{"coverType":"poster"}]},{"id":2,"artistName":"Bob","images":[{"coverType":"banner"}]}]"#.utf8))
+                : (200, "image/jpeg", Data("picture".utf8))
+        }
+        let lidarr = Lidarr(address: " nas.test:8686/ ", apiKey: "k\n", session: session)
+        XCTAssertEqual(lidarr.address, "http://nas.test:8686")
+        let artists = try await lidarr.artists()
+        XCTAssertEqual(artists.filter(\.hasPicture).map(\.artistName), ["Ann"])
+        let picture = try await lidarr.picture(of: artists[0])
+        XCTAssertEqual(picture, Data("picture".utf8))
+        XCTAssertEqual(StubProtocol.requests.last?.request.url?.absoluteString, "http://nas.test:8686/api/v1/mediacover/artist/1/poster.jpg")
+        do {
+            _ = try await Lidarr(address: "nas.test", apiKey: "x", session: session).artists()
+            XCTFail("Took a wrong key")
+        } catch { XCTAssertEqual(error as? SourceError, .authenticationFailed) }
+    }
+
     func testOnlyTheSameArtistWithAPicture() throws {
         let items = try JSONDecoder().decode(WikidataItems.self, from: Data("""
         {"entities":{

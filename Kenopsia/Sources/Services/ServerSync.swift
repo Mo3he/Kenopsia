@@ -253,6 +253,10 @@ extension SubsonicSourceAdapter {
             var starred2: Starred?
             var playlists: List?
             var playlist: Item?
+            struct Scan: Decodable { var scanning: Bool; var count: Int? }
+            struct Albums: Decodable { var album: [Song]? }
+            var scanStatus: Scan?
+            var albumList2: Albums?
         }
         var body: Body
         enum CodingKeys: String, CodingKey { case body = "subsonic-response" }
@@ -261,7 +265,7 @@ extension SubsonicSourceAdapter {
     var account: String { "\(username)@\(serverAddress)" }
 
     private func ask(_ call: String, _ items: [URLQueryItem] = []) async throws -> Reply.Body {
-        let (data, response) = try await session.data(from: apiURL(call, items))
+        let (data, response) = try await session.data(from: await apiURL(call, items))
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data).body else {
             throw SourceError.serverError(status: (response as? HTTPURLResponse)?.statusCode ?? 0)
         }
@@ -324,6 +328,18 @@ extension SubsonicSourceAdapter {
     func deletePlaylist(id: String) async throws {
         _ = try await ask("deletePlaylist", [URLQueryItem(name: "id", value: id)])
     }
+
+    // MARK: New music
+    func revision() async throws -> String? {
+        guard let scan = try await ask("getScanStatus").scanStatus, !scan.scanning, let count = scan.count else { return nil }
+        let newest = try await ask("getAlbumList2", [URLQueryItem(name: "type", value: "newest"),
+                                                     URLQueryItem(name: "size", value: "20")]).albumList2?.album ?? []
+        return "\(count) " + newest.map(\.id).joined(separator: " ")
+    }
+
+    func startScan() async throws { _ = try await ask("startScan") }
+
+    func isScanning() async throws -> Bool { try await ask("getScanStatus").scanStatus?.scanning == true }
 }
 
 extension Array {

@@ -80,6 +80,16 @@ actor SourceResolver {
         (adapters[track.source] as? any MusicServerAdapter)?.session ?? .shared
     }
 
+    /// Where a song that couldn't be reached at `url` is now, or nil when it hasn't moved,
+    /// for example because the phone left home.
+    func newURL(for track: Track, insteadOf url: URL) async -> URL? {
+        guard let address = (adapters[track.source] as? any MusicServerAdapter)?.address,
+              address.away != nil else { return nil }
+        await address.forget()
+        let new = await address.moved(url)
+        return new == url ? nil : new
+    }
+
     /// Forgets any cached sign-in for the track's source, so the next request signs in again.
     func refreshSignIn(for track: Track) async {
         await (adapters[track.source] as? CloudSourceAdapter)?.forgetSignIn()
@@ -160,14 +170,14 @@ extension SourceError: LocalizedError {
 }
 
 // MARK: - Lenient TLS delegate (self-signed certificate support)
-/// Accepts TLS certificates from a specific host without verifying the chain.
+/// Accepts TLS certificates from specific hosts without verifying the chain.
 /// Only used when the user explicitly enables "Allow self-signed certificate" for a
 /// Subsonic/Navidrome source — intended for home LAN deployments.
 final class LenientTLSDelegate: NSObject, URLSessionDelegate {
-    let trustedHost: String
+    let trustedHosts: Set<String>
 
-    init(trustedHost: String) {
-        self.trustedHost = trustedHost
+    init(trustedHosts: Set<String>) {
+        self.trustedHosts = trustedHosts
     }
 
     func urlSession(
@@ -176,7 +186,7 @@ final class LenientTLSDelegate: NSObject, URLSessionDelegate {
         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              challenge.protectionSpace.host == trustedHost,
+              trustedHosts.contains(challenge.protectionSpace.host),
               let serverTrust = challenge.protectionSpace.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
             return
@@ -196,11 +206,17 @@ protocol MusicSourceAdapter: Actor {
 /// playlists to keep the same. Its songs are `.subsonicID`, whichever kind of server it is.
 protocol MusicServerAdapter: MusicSourceAdapter, ServerLibrary {
     nonisolated var session: URLSession { get }
+    nonisolated var address: ServerAddress { get }
     /// `maxBitrate` in kbps asks the server for a smaller MP3; nil is the original file.
     func streamURL(for trackID: String, maxBitrate: Int?) async throws -> URL
     /// The server's own picture for a cover ID, or nil if it has none.
     func coverArt(id: String) async -> Data?
     func timedLyrics(songID: String) async -> [LyricsLine]?
+    /// Changes when songs are added or removed. Nil when the server doesn't say, or is busy.
+    func revision() async throws -> String?
+    /// Makes the server look through its folders for new files. Only for administrators.
+    func startScan() async throws
+    func isScanning() async throws -> Bool
 }
 
 // MARK: - Concrete adapters (stubs — each filled in with full logic)
@@ -212,19 +228,20 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
     let sourceID: MusicSourceID
     private let config: SubsonicSourceConfig
     nonisolated let session: URLSession
+    nonisolated let address: ServerAddress
 
-    init(sourceID: MusicSourceID, config: SubsonicSourceConfig) {
+    init(sourceID: MusicSourceID, config: SubsonicSourceConfig, session: URLSession? = nil) {
         self.sourceID = sourceID
         self.config = config
-        self.session = Self.makeSession(serverURL: config.serverURL,
-                                        allowsSelfSigned: config.allowsSelfSignedCertificate)
+        self.session = session ?? Self.makeSession(for: config)
+        address = ServerAddress(config: config, session: self.session, check: .subsonic)
     }
 
-    static func makeSession(serverURL: String, allowsSelfSigned: Bool) -> URLSession {
-        guard allowsSelfSigned, let host = URLComponents(string: serverURL)?.host else { return .shared }
-        // Scoped TLS delegate that accepts self-signed certs from the configured
-        // host only. Used for home Navidrome/Subsonic installs on local networks.
-        return URLSession(configuration: .default, delegate: LenientTLSDelegate(trustedHost: host),
+    static func makeSession(for config: SubsonicSourceConfig) -> URLSession {
+        let hosts = [config.serverURL, config.usableAwayURL].compactMap { $0.flatMap { URLComponents(string: $0)?.host } }
+        guard config.allowsSelfSignedCertificate, !hosts.isEmpty else { return .shared }
+        // Accepts self-signed certificates from this server's own addresses only.
+        return URLSession(configuration: .default, delegate: LenientTLSDelegate(trustedHosts: Set(hosts)),
                           delegateQueue: nil)
     }
 
@@ -236,7 +253,7 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
     /// `maxBitrate` in kbps asks the server for a smaller MP3; nil is the original file.
     func streamURL(for trackID: String, maxBitrate: Int? = nil) async throws -> URL {
         let (salt, token) = try makeAuthTokens()
-        var comps = subsonicComponents(restPath: "/rest/stream.view")
+        var comps = await subsonicComponents(restPath: "/rest/stream.view")
         comps.queryItems = authQueryItems(salt: salt, token: token) + [
             URLQueryItem(name: "id",           value: trackID),
             URLQueryItem(name: "maxBitRate",   value: "\(maxBitrate ?? 0)"),    // 0 = original quality
@@ -250,9 +267,9 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
     var serverAddress: String { config.serverURL }
 
     /// Address of an API call, for ServerSync.
-    func apiURL(_ call: String, _ items: [URLQueryItem]) throws -> URL {
+    func apiURL(_ call: String, _ items: [URLQueryItem]) async throws -> URL {
         let (salt, token) = try makeAuthTokens()
-        var comps = subsonicComponents(restPath: "/rest/\(call).view")
+        var comps = await subsonicComponents(restPath: "/rest/\(call).view")
         comps.queryItems = authQueryItems(salt: salt, token: token) + items
         // URLComponents leaves "+" alone, and servers read it as a space.
         comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -261,7 +278,7 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
     }
 
     func timedLyrics(songID: String) async -> [LyricsLine]? {
-        guard let url = try? apiURL("getLyricsBySongId", [URLQueryItem(name: "id", value: songID)]),
+        guard let url = try? await apiURL("getLyricsBySongId", [URLQueryItem(name: "id", value: songID)]),
               let (data, _) = try? await session.data(from: url) else { return nil }
         return try? JSONDecoder().decode(SubsonicLyrics.self, from: data).timedLines
     }
@@ -297,7 +314,7 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
     private struct Picture { var data: Data?, isReached = false }
 
     private func picture(id: String) async -> Picture {
-        guard let url = try? apiURL("getCoverArt", [URLQueryItem(name: "id", value: id)]),
+        guard let url = try? await apiURL("getCoverArt", [URLQueryItem(name: "id", value: id)]),
               let (data, response) = try? await session.data(from: url),
               let status = (response as? HTTPURLResponse)?.statusCode, status < 500 else { return Picture() }
         let isPicture = status == 200 && response.mimeType?.hasPrefix("image/") == true
@@ -313,7 +330,7 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
 
         while true {
             let (salt, token) = try makeAuthTokens()
-            var comps = subsonicComponents(restPath: "/rest/getAlbumList2.view")
+            var comps = await subsonicComponents(restPath: "/rest/getAlbumList2.view")
             comps.queryItems = authQueryItems(salt: salt, token: token) + [
                 URLQueryItem(name: "type",   value: "alphabeticalByArtist"),
                 URLQueryItem(name: "size",   value: "\(size)"),
@@ -358,7 +375,7 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
 
     private func fetchAlbumTracks(albumID: String) async throws -> [Track] {
         let (salt, token) = try makeAuthTokens()
-        var comps = subsonicComponents(restPath: "/rest/getAlbum.view")
+        var comps = await subsonicComponents(restPath: "/rest/getAlbum.view")
         comps.queryItems = authQueryItems(salt: salt, token: token) + [
             URLQueryItem(name: "id", value: albumID)
         ]
@@ -405,8 +422,8 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
 
     /// Builds URLComponents for a Subsonic REST endpoint, preserving any base path
     /// in the server URL so reverse-proxy deployments (e.g. example.com/music) work.
-    private func subsonicComponents(restPath: String) -> URLComponents {
-        var comps = URLComponents(string: config.serverURL) ?? URLComponents()
+    private func subsonicComponents(restPath: String) async -> URLComponents {
+        var comps = await URLComponents(string: address.current()) ?? URLComponents()
         let base = comps.path.hasSuffix("/") ? String(comps.path.dropLast()) : comps.path
         comps.path = (base == "/" ? "" : base) + restPath
         return comps

@@ -144,6 +144,13 @@ struct SubsonicSourceConfig: Codable, Equatable {
     var allowsSelfSignedCertificate: Bool = false
     /// Keep favourites and playlists the same as on the server. Nil means yes.
     var syncsWithServer: Bool?
+    /// Where the same server is when `serverURL` can't be reached, for example over a VPN.
+    var awayURL: String?
+
+    var usableAwayURL: String? {
+        let address = awayURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return address.isEmpty || address == serverURL ? nil : address
+    }
 }
 
 struct WebRadioSourceConfig: Codable, Equatable {

@@ -16,6 +16,12 @@ struct PhotoCredit: Codable, Equatable {
         (defaults.dictionary(forKey: storeKey)?[key] as? Data).flatMap { try? JSONDecoder().decode(PhotoCredit.self, from: $0) }
     }
 
+    static func remove(forKey key: String, in defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: storeKey) ?? [:]
+        guard all.removeValue(forKey: key) != nil else { return }
+        defaults.set(all, forKey: storeKey)
+    }
+
     func store(forKey key: String, in defaults: UserDefaults = .standard) {
         var all = defaults.dictionary(forKey: Self.storeKey) ?? [:]
         all[key] = try? JSONEncoder().encode(self)

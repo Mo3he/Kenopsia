@@ -235,8 +235,51 @@ actor ArtworkFetchService {
     /// Artists nobody has a picture of. Asked again after the next launch.
     private var artistsWithoutPhoto = Set<String>()
 
-    /// Fetch an artist photo if not already cached. Tries Wikimedia Commons first (no key
-    /// needed), then Last.fm. Fire-and-forget safe.
+    // MARK: Lidarr
+    /// The artists Lidarr has a picture of, asked for once an hour. When Lidarr is out of
+    /// reach, the other pictures don't wait for it each time.
+    private var lidarrArtists: (list: [Lidarr.Artist], until: Date)?
+    private var lidarrSearch: Task<[Lidarr.Artist]?, Never>?
+
+    private func fetchArtistPhotoFromLidarr(name: String) async -> Data? {
+        guard let lidarr = Lidarr.saved(session: session) else { return nil }
+        if lidarrArtists == nil || lidarrArtists!.until < .now {
+            let search = lidarrSearch ?? Task { try? await lidarr.artists().filter(\.hasPicture) }
+            lidarrSearch = search
+            let list = await search.value
+            lidarrSearch = nil
+            lidarrArtists = (list ?? [], .now + (list == nil ? 300 : 3600))
+        }
+        guard let artist = lidarrArtists?.list.first(where: { AlbumMatch.isSameArtist($0.artistName, name) }),
+              let data = try? await lidarr.picture(of: artist) else { return nil }
+        return WikimediaPhotos.square(data)
+    }
+
+    /// Checks the connection, keeps it, and makes room for the pictures from Lidarr.
+    /// Returns how many artists it has a picture of.
+    func connect(_ lidarr: Lidarr) async throws -> Int {
+        let list = try await lidarr.artists().filter(\.hasPicture)
+        try lidarr.save()
+        lidarrArtists = (list, .now + 3600)
+        artistsWithoutPhoto = []
+        for artist in list {
+            let key = Self.generateArtistPhotoKey(name: artist.artistName)
+            // Only the ones from Wikimedia Commons have a credit.
+            if PhotoCredit.stored(forKey: key) != nil {
+                PhotoCredit.remove(forKey: key)
+                cache.remove(forKey: key)
+            }
+        }
+        return list.count
+    }
+
+    func disconnectLidarr() {
+        Lidarr.disconnect()
+        lidarrArtists = nil
+    }
+
+    /// Fetch an artist photo if not already cached. Tries the user's own Lidarr first, then
+    /// Wikimedia Commons (no key needed), then Last.fm. Fire-and-forget safe.
     @discardableResult
     func fetchArtistPhotoIfNeeded(name: String) async -> String? {
         let key = Self.generateArtistPhotoKey(name: name)
@@ -246,6 +289,11 @@ actor ArtworkFetchService {
         inFlight.insert(key)
         defer { inFlight.remove(key) }
         var answered = true
+        if let photo = await fetchArtistPhotoFromLidarr(name: name) {
+            PhotoCredit.remove(forKey: key)
+            cache.store(imageData: photo, forKey: key)
+            return key
+        }
         do {
             if let photo = try await WikimediaPhotos(session: session).photo(of: name) {
                 photo.credit.store(forKey: key)

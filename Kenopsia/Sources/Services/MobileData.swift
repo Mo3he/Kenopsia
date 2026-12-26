@@ -38,5 +38,16 @@ final class NetworkStatus: @unchecked Sendable {
     private let monitor = NWPathMonitor()
     var isCellular: Bool { monitor.currentPath.usesInterfaceType(.cellular) }
 
-    private init() { monitor.start(queue: DispatchQueue(label: "net.mohome.kenopsia.network")) }
+    /// Goes up whenever the phone joins or leaves a network, or a VPN goes on or off.
+    var changes: Int { lock.withLock { count } }
+    private var count = 0
+    private let lock = NSLock()
+
+    private init() {
+        monitor.pathUpdateHandler = { [weak self] _ in
+            guard let self else { return }
+            lock.withLock { self.count += 1 }
+        }
+        monitor.start(queue: DispatchQueue(label: "net.mohome.kenopsia.network"))
+    }
 }

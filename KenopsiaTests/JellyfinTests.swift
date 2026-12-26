@@ -103,3 +103,100 @@ final class JellyfinTests: XCTestCase {
         } catch { XCTAssertEqual(error as? SourceError, .authenticationFailed) }
     }
 }
+
+// MARK: - Home and away address
+/// A server that never answers.
+private final class SilentHome: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "home.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {}
+    override func stopLoading() {}
+}
+
+final class ServerAddressTests: XCTestCase {
+    private let id = MusicSourceID()
+    private var config = SubsonicSourceConfig(serverURL: "http://home.test:4533/", username: "u", keychainKey: "",
+                                              awayURL: " https://away.test/music ")
+
+    /// `up` are the hosts where the server answers. Others show some other page.
+    private func address(up: Set<String>) -> ServerAddress {
+        let session = StubProtocol.session()
+        StubProtocol.handler = { request, _ in
+            let host = request.url!.host!
+            return (200, "application/json", Data((up.contains(host) ? #"{"subsonic-response":{"status":"failed"}}"# : "<html>Hotel Wi-Fi</html>").utf8))
+        }
+        return ServerAddress(config: config, session: session, check: .subsonic)
+    }
+
+    func testPicksTheOneThatAnswers() async {
+        var found = await address(up: ["home.test", "away.test"]).current()
+        XCTAssertEqual(found, "http://home.test:4533/")
+        found = await address(up: ["away.test"]).current()
+        XCTAssertEqual(found, "https://away.test/music")
+        found = await address(up: []).current()
+        XCTAssertEqual(found, "http://home.test:4533/")
+        XCTAssertTrue(StubProtocol.requests.allSatisfy { !$0.request.url!.absoluteString.contains("u=") }, "Tells nobody who you are")
+    }
+
+    func testSlowHomeDoesntHoldThingsUp() async {
+        let start = Date.now
+        StubProtocol.handler = { _, _ in (200, "application/json", Data("subsonic-response".utf8)) }
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [SilentHome.self, StubProtocol.self]
+        let found = await ServerAddress(config: config, session: URLSession(configuration: session), check: .subsonic).current()
+        XCTAssertEqual(found, "https://away.test/music")
+        XCTAssertLessThan(Date.now.timeIntervalSince(start), 4)
+    }
+
+    func testOneAddressNeedsNoSearch() async {
+        config.awayURL = "  "
+        let found = await address(up: []).current()
+        XCTAssertEqual(found, "http://home.test:4533/")
+        XCTAssertTrue(StubProtocol.requests.isEmpty)
+    }
+
+    func testRemembersAndMoves() async {
+        let server = address(up: ["home.test"])
+        async let one = server.current(), two = server.current()
+        _ = await (one, two)
+        XCTAssertLessThanOrEqual(StubProtocol.requests.count, 2, "One search for both")
+        let song = URL(string: "http://home.test:4533/rest/stream.view?id=1&t=a%2Bb")!
+        let before = StubProtocol.requests.count
+        let same = await server.moved(song)
+        XCTAssertEqual(same, song)
+        XCTAssertEqual(StubProtocol.requests.count, before)
+
+        StubProtocol.handler = { request, _ in
+            request.url!.host == "home.test" ? (502, "text/html", Data()) : (200, "application/json", Data(#"{"subsonic-response":{}}"#.utf8))
+        }
+        await server.forget()
+        let moved = await server.moved(song)
+        XCTAssertEqual(moved.absoluteString, "https://away.test/music/rest/stream.view?id=1&t=a%2Bb")
+        let other = URL(string: "http://home.test:45/x")!
+        let untouched = await server.moved(other)
+        XCTAssertEqual(untouched, other)
+    }
+
+    func testAccountStaysTheSame() async {
+        let server = SubsonicSourceAdapter(sourceID: id, config: config, session: StubProtocol.session())
+        let account = await server.account
+        XCTAssertEqual(account, "u@http://home.test:4533/", "Or syncing would start afresh away from home")
+    }
+}
+
+@MainActor
+final class RemovedSourceTests: XCTestCase {
+    func testQueueForgetsSource() {
+        let player = PlaybackService.shared
+        let before = player.queue.tracks, place = player.queue.currentIndex
+        defer { player.queue.replace(with: before, startAt: place) }
+        let gone = MusicSourceID(), kept = MusicSourceID()
+        func song(_ title: String, _ source: MusicSourceID) -> Track {
+            Track(title: title, artist: "A", source: source, uri: .subsonicID(serverID: source.rawValue, trackID: title), format: .mp3, durationSeconds: 1)
+        }
+        player.queue.replace(with: [song("1", gone), song("2", kept), song("3", gone), song("4", kept)], startAt: 3)
+        player.removeFromQueue(sourceID: gone)
+        XCTAssertEqual(player.queue.tracks.map(\.title), ["2", "4"])
+        XCTAssertEqual(player.queue.currentTrack?.title, "4")
+    }
+}

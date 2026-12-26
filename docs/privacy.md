@@ -22,6 +22,7 @@ Kenopsia optionally connects to third-party services that you configure yourself
 - **Dropbox / Google Drive / OneDrive / Backblaze B2** — if you connect a cloud account, Kenopsia accesses only the audio files you have stored there. No data is shared with the app developer.
 - **LRCLIB** — Kenopsia fetches synced lyrics from lrclib.net. The track title, artist, and album name are sent in the request.
 - **MusicBrainz / iTunes Search API** — Kenopsia fetches album artwork using these public APIs. The album and artist name are sent in the request.
+- **Lidarr**: if you connect your own Lidarr server, Kenopsia talks only to that server, to show and change the albums it looks for and to get artist pictures.
 - **Wikidata / Wikimedia Commons** — Kenopsia looks up artist pictures here. Only the artist name is sent.
 
 ## Local Storage
@@ -30,7 +31,7 @@ All app data (library, play counts, EQ settings, offline cache) is stored locall
 
 ## Keychain
 
-Credentials you enter (music server passwords, cloud OAuth tokens, scrobbling tokens) are stored in the iOS Keychain on your device only.
+Credentials you enter (music server passwords, the Lidarr API key, cloud OAuth tokens, scrobbling tokens) are stored in the iOS Keychain on your device only.
 
 ## App Store Privacy
 

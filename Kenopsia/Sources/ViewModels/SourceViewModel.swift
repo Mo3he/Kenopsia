@@ -169,6 +169,8 @@ final class SourceViewModel: ObservableObject {
         sources.removeAll { $0.id == sourceID }
         ScanIndex.delete(for: sourceID)
         ServerSync.forget(sourceID)
+        UserDefaults.standard.removeObject(forKey: Self.revisionKey(sourceID))
+        PlaybackService.shared.removeFromQueue(sourceID: sourceID)
         LibraryStore.shared.removeTracks(from: sourceID)
         save()
     }
@@ -240,8 +242,16 @@ final class SourceViewModel: ObservableObject {
                         fail(SourceError.adapterNotFound.localizedDescription)
                         return
                     }
-                    tracks = try await adapter.fetchTracks()
-                    try Task.checkCancellation()
+                    do {
+                        // Asked first: what changes during the scan then counts as new.
+                        let revision = try? await adapter.revision()
+                        tracks = try await adapter.fetchTracks()
+                        try Task.checkCancellation()
+                        UserDefaults.standard.set(revision, forKey: Self.revisionKey(source.id))
+                    } catch {
+                        await adapter.address.forget()
+                        throw error
+                    }
                     LibraryStore.shared.merge(tracks: tracks, from: source.id)
                     self.safelyPrune(sourceID: source.id, fetched: tracks)
                     self.syncServer(source.id)
@@ -359,14 +369,71 @@ final class SourceViewModel: ObservableObject {
         scanTasks[source.id] = task
     }
 
+    // MARK: - New music on servers
+    private var lastCheck: [MusicSourceID: Date] = [:]
+    private static func revisionKey(_ id: MusicSourceID) -> String { "serverRevision_\(id.rawValue)" }
+
+    /// Scans a server, but only when it has other music than last time. A failed check is no
+    /// news: the user didn't ask for it.
+    private func checkServer(_ source: MusicSource) {
+        guard Date.now.timeIntervalSince(lastCheck[source.id] ?? .distantPast) > 300 else { return }
+        lastCheck[source.id] = .now
+        Task {
+            await registrationTasks[source.id]?.value
+            guard let adapter = await resolver.adapter(for: source.id) as? any MusicServerAdapter else { return }
+            do {
+                // Changed tags don't show in the revision, so look at everything once a week.
+                let isOld = Date.now.timeIntervalSince(source.lastScanDate ?? .distantPast) > 7 * 86_400
+                let revision = try await adapter.revision()
+                let known = UserDefaults.standard.string(forKey: Self.revisionKey(source.id))
+                guard isOld || (revision != nil && revision != known), scanTasks[source.id] == nil,
+                      let current = sources.first(where: { $0.id == source.id }) else { return }
+                // Half the music gone is more likely a disk that is missing. Leave that to the user.
+                if let count = revision?.split(separator: " ").first.flatMap({ Int($0) }), count * 2 < current.trackCount { return }
+                scan(source: current)
+            } catch {
+                await adapter.address.forget()
+                lastCheck[source.id] = nil
+            }
+        }
+    }
+
+    /// Makes the server look for new files, waits for it and then scans it.
+    func scanServer(_ source: MusicSource) async -> String {
+        await registrationTasks[source.id]?.value
+        guard let adapter = await resolver.adapter(for: source.id) as? any MusicServerAdapter else {
+            return SourceError.message(for: SourceError.adapterNotFound)
+        }
+        do {
+            try await adapter.startScan()
+            // The server may need a moment to begin.
+            repeat { try await Task.sleep(for: .seconds(2)) } while try await adapter.isScanning()
+        } catch SourceError.notAllowed {
+            return "Only an administrator of the server can start this."
+        } catch is CancellationError {
+            return ""
+        } catch {
+            return SourceError.message(for: error)
+        }
+        guard let current = sources.first(where: { $0.id == source.id }) else { return "" }
+        return await withCheckedContinuation { continuation in
+            var isAnswered = false
+            scan(source: current) { result in
+                if !isAnswered { continuation.resume(returning: result) }
+                isAnswered = true
+            }
+        }
+    }
+
     /// Looks for new, changed and removed songs in the folders that have "Watch for Changes"
-    /// on. Files can only change while the user is elsewhere, so this runs whenever the app
+    /// on, and on servers. Files can only change while the user is elsewhere, so this runs whenever the app
     /// comes to the front.
     func checkForChanges() {
         for source in sources where source.isEnabled && scanTasks[source.id] == nil {
             if case .local(let cfg) = source.config, cfg.bookmarkData != nil, cfg.watchForChanges {
                 scan(source: source)
             }
+            if source.config.server != nil { checkServer(source) }
             if Date.now.timeIntervalSince(lastSync[source.id] ?? .distantPast) > 600 { syncServer(source.id) }
         }
     }

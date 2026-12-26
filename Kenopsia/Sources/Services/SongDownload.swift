@@ -8,7 +8,8 @@ final class SongDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     /// Where the song is once it is complete.
     let fileURL: URL
 
-    private let request: URLRequest
+    private var request: URLRequest
+    private let renewURL: (@Sendable (URL) async -> URL?)?
     private let session: URLSession
     private let partURL: URL
     private let cellular: Bool
@@ -38,7 +39,9 @@ final class SongDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable 
     private static let skipDistance: Int64 = 1024 * 1024
 
     /// Starts downloading. With `cellular` false, fails rather than use mobile data.
-    init(from url: URL, session: URLSession, to destination: URL, cellular: Bool = true) {
+    /// `renewURL` is asked after a lost connection whether the song is somewhere else now.
+    init(from url: URL, session: URLSession, to destination: URL, cellular: Bool = true,
+         renewURL: (@Sendable (URL) async -> URL?)? = nil) {
         var request = RemoteFileFetcher.request(for: url)
         request.allowsCellularAccess = cellular
         // How long nothing may arrive before trying again.
@@ -47,6 +50,7 @@ final class SongDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         self.request = request
         self.session = session
+        self.renewURL = renewURL
         self.cellular = cellular
         fileURL = destination
         partURL = destination.appendingPathExtension("part")
@@ -133,6 +137,14 @@ final class SongDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         task.delegate = self
         self.task = task
         task.resume()
+    }
+
+    private func carryOn(from url: URL?) {
+        condition.withLock {
+            guard result == nil else { return }
+            if let url { request.url = url }
+            startTask()
+        }
     }
 
     /// Call with `condition` locked.
@@ -241,10 +253,12 @@ final class SongDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             // About a minute in all, for a phone that moves between networks.
             attemptsWithoutProgress += 1
             let wait = Double(min(1 << (attemptsWithoutProgress - 1), 10))
+            let old = request.url
             condition.unlock()
-            DispatchQueue.global().asyncAfter(deadline: .now() + wait) { [weak self] in
-                guard let self else { return }
-                self.condition.withLock { if self.result == nil { self.startTask() } }
+            Task { [weak self, renewURL] in
+                try? await Task.sleep(for: .seconds(wait))
+                let url = if let old { await renewURL?(old) } else { URL?.none }
+                self?.carryOn(from: url)
             }
             return
         }
