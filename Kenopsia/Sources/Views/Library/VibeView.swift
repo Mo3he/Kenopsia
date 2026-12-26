@@ -168,7 +168,9 @@ struct VibeView: View {
     @State private var generatedTracks: [Track] = []
     @State private var showingPlaylist = false
 
-    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: horizontalSizeClass == .regular ? 200 : 130), spacing: 12)]
+    }
 
     var body: some View {
         let content = ZStack {

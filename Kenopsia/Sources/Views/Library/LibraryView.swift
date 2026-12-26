@@ -301,6 +301,11 @@ func lettersFillRows<Item>(_ sections: [(letter: String, items: [Item])]) -> Boo
     sections.reduce(0) { $0 + $1.items.count } >= sections.count * 4
 }
 
+/// Two a row on a phone held upright, and as many as fit where it is wider.
+func pictureColumns(for sizeClass: UserInterfaceSizeClass?) -> [GridItem] {
+    [GridItem(.adaptive(minimum: sizeClass == .regular ? 160 : 126), spacing: 14, alignment: .top)]
+}
+
 /// Items by first letter. The letters, or else each letter's first item, are what the
 /// scrubber scrolls to.
 private struct AlphaSections<Item: Identifiable, Cell: View>: View {
@@ -346,7 +351,8 @@ struct AlbumListView: View {
         alphaGroup(library.filteredAlbums, key: \.title)
     }
     private var letters: [String] { sections.map(\.letter) }
-    private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var columns: [GridItem] { pictureColumns(for: sizeClass) }
 
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }
@@ -563,7 +569,8 @@ struct ArtistListView: View {
         alphaGroup(library.filteredArtists, key: \.name)
     }
     private var letters: [String] { sections.map(\.letter) }
-    private let columns = [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var columns: [GridItem] { pictureColumns(for: sizeClass) }
 
     @AppStorage("libraryLayout") private var layoutRaw = LibraryLayout.grid.rawValue
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .grid }

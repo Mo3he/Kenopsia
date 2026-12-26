@@ -11,88 +11,14 @@ struct NowPlayingView: View {
     @State private var showingLyrics = false
     @State private var showingEQ = false
     @State private var showingTagEditor = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ZStack {
             Color.kBackground.ignoresSafeArea()
-            VStack(spacing: 0) {
-                handleBar
-                breadcrumb
-                    .padding(.top, 4)
-
-                if showingLyrics {
-                    if player.lyrics.isEmpty {
-                        VStack(spacing: 12) {
-                            Spacer()
-                            Image(systemName: "text.quote")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.white.opacity(0.2))
-                            Text("No lyrics available")
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.35))
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false } }
-                        .transition(.opacity)
-                    } else {
-                        TimedLyricsView(lines: player.lyrics)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .transition(.opacity)
-                            .padding(.horizontal, 24)
-                            .overlay(alignment: .topTrailing) {
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false }
-                                } label: {
-                                    Image(systemName: "music.note")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.6))
-                                        .padding(10)
-                                        .background(Color.white.opacity(0.08), in: Circle())
-                                }
-                                .padding(.trailing, 8)
-                                .padding(.top, 4)
-                            }
-                    }
-                } else {
-                    artworkDisplay
-                }
-
-                trackInfo
-
-                if let problem = player.playbackError {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 6)
-                }
-
-                Spacer(minLength: 0)
-
-                audioInfoRow
-
-                progressSection
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 8)
-
-                if vuMeterEnabled, !isAppleMusicTrack, !castService.isCasting {
-                    vuMeter
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 14)
-                }
-
-                TransportControls()
-                    .environmentObject(player)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 12)
-
-                volumeRow
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 8)
-
-                bottomToolbar
+            GeometryReader { geo in
+                let isWide = geo.size.width > geo.size.height
+                content(isWide: isWide, isShort: isWide && geo.size.height < 480)
             }
         }
         .foregroundStyle(.white)
@@ -111,6 +37,114 @@ struct NowPlayingView: View {
         }
     }
 
+    /// One column, or the cover beside the controls where there is more width than height.
+    /// `isShort` is a phone on its side: only what fits is shown.
+    private func content(isWide: Bool, isShort: Bool) -> some View {
+        // The same views in either layout, so turning or unfolding keeps lyrics in place.
+        let columns = isWide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        return VStack(spacing: 0) {
+            if !isShort { handleBar }
+            breadcrumb(showsClose: isShort)
+                .padding(.top, 4)
+
+            columns {
+                cover(isWide: isWide)
+                controls(isWide: isWide, isShort: isShort)
+            }
+        }
+    }
+
+    private func cover(isWide: Bool) -> some View {
+        Group {
+            if showingLyrics {
+                if player.lyrics.isEmpty {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Image(systemName: "text.quote")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.white.opacity(0.2))
+                        Text("No lyrics available")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.35))
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false } }
+                    .transition(.opacity)
+                } else {
+                    TimedLyricsView(lines: player.lyrics)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
+                        .padding(.horizontal, 24)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) { showingLyrics = false }
+                            } label: {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.6))
+                                    .padding(10)
+                                    .background(Color.white.opacity(0.08), in: Circle())
+                            }
+                            .padding(.trailing, 8)
+                            .padding(.top, 4)
+                        }
+                }
+            } else {
+                artworkDisplay(isWide: isWide)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func controls(isWide: Bool, isShort: Bool) -> some View {
+        VStack(spacing: 0) {
+            if isWide, !isShort { Spacer(minLength: 0) }
+
+            trackInfo
+                .padding(.top, isShort ? 0 : 14)
+
+            if let problem = player.playbackError {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 6)
+            }
+
+            // Upright, the cover gets all the room that is left.
+            if isWide { Spacer(minLength: 0) }
+
+            if !isShort || player.playbackError == nil {
+                audioInfoRow
+            }
+
+            progressSection
+                .padding(.horizontal, 24)
+                .padding(.bottom, 8)
+
+            if vuMeterEnabled, !isShort, !isAppleMusicTrack, !castService.isCasting {
+                vuMeter
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 14)
+            }
+
+            TransportControls()
+                .environmentObject(player)
+                .padding(.horizontal, 24)
+                .padding(.bottom, isShort ? 6 : 12)
+
+            volumeRow
+                .padding(.horizontal, 32)
+                .padding(.bottom, isShort ? 4 : 8)
+
+            bottomToolbar
+                .padding(.vertical, isShort ? 4 : 14)
+        }
+        .frame(maxWidth: isWide ? 480 : .infinity)
+    }
+
     // MARK: - Sub-views
 
     private var handleBar: some View {
@@ -121,8 +155,19 @@ struct NowPlayingView: View {
             .padding(.bottom, 6)
     }
 
-    private var breadcrumb: some View {
+    private func breadcrumb(showsClose: Bool) -> some View {
         HStack(spacing: 6) {
+            // On its side a phone shows this full screen, with no edge to pull down.
+            if showsClose {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .frame(width: 44, height: 32, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Close")
+            }
             Text("NOW PLAYING")
                 .foregroundStyle(.white.opacity(0.75))
             Spacer()
@@ -134,12 +179,13 @@ struct NowPlayingView: View {
         .padding(.bottom, 10)
     }
 
-    private var artworkDisplay: some View {
+    private func artworkDisplay(isWide: Bool) -> some View {
         AlbumArtView(
             cacheKey: player.queue.currentTrack?.artworkCacheKey ?? player.state.nowPlayingArtworkCacheKey
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 40)
+        .padding(.horizontal, isWide ? 24 : 40)
+        .padding(.bottom, isWide ? 16 : 0)
         .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showingLyrics.toggle() } }
         .transition(.opacity)
     }
@@ -177,7 +223,6 @@ struct NowPlayingView: View {
             .font(.title2)
         }
         .padding(.horizontal, 24)
-        .padding(.top, 14)
         .padding(.bottom, 6)
     }
 
@@ -348,7 +393,6 @@ struct NowPlayingView: View {
         .font(.system(size: 18))
         .foregroundStyle(.white.opacity(0.45))
         .padding(.horizontal, 32)
-        .padding(.vertical, 14)
     }
 
     // MARK: - VU animation

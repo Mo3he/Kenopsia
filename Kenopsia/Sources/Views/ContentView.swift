@@ -81,15 +81,19 @@ struct ContentView: View {
             NavigationStack {
                 LibraryView()
             }
+            .overlay(alignment: .bottom) { tabMiniPlayer }
             .tabItem { Label("Library", systemImage: "music.note.list") }
 
             VibeView()
+                .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Vibe", systemImage: "waveform.circle.fill") }
 
             SourcesView()
+                .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Sources", systemImage: "externaldrive") }
 
             SettingsView()
+                .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -97,14 +101,16 @@ struct ContentView: View {
                 Color.clear.frame(height: MiniPlayerView.clearance)
             }
         }
-        .overlay(alignment: .bottom) {
-            MiniPlayerView()
-                .environmentObject(player)
-                .environmentObject(player.clock)
-                .environment(\.colorScheme, .dark)
-                .padding(.bottom, 57)   // above tab bar with 8pt gap
-        }
         .tint(accentColor)
+    }
+
+    /// Inside each tab, so it stays clear of the tab bar on whichever edge that is.
+    private var tabMiniPlayer: some View {
+        MiniPlayerView()
+            .environmentObject(player)
+            .environmentObject(player.clock)
+            .environment(\.colorScheme, .dark)
+            .padding(.bottom, 8)
     }
 
     // MARK: - iPad split
