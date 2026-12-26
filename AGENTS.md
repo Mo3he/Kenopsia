@@ -27,7 +27,7 @@ Kenopsia/Sources/
   Services/       AudioEngine, PlaybackService, SourceResolver, JellyfinSource, LibraryStore, LibraryScanner,
                   AppleMusicService, ArtworkCache/FetchService, LyricsService,
                   OfflineCacheService, TagWriter, SubsonicModels, DLNABrowser,
-                  ListeningStatsStore
+                  ListeningStatsStore, SongDownload, SongFeeder
   ViewModels/     PlayerViewModel, LibraryViewModel, SourceViewModel, SearchViewModel
   Views/          ContentView + subfolders: Library, NowPlaying, Onboarding, Search, Settings, Sources
 KenopsiaWidget/   Home Screen widget (now-playing)
@@ -44,6 +44,8 @@ ROADMAP.md        Feature backlog with implementation notes
 | `.localFile`, `.subsonicID`, `.dlnaURL`, `.cloudFile` | `AVAudioEngine` — gapless, 10-band EQ, ReplayGain |
 | `.remoteURL`, `.webRadio` | `AVPlayer` — streaming/HLS/Icecast |
 | `.appleMusicID` | `ApplicationMusicPlayer.shared` — MusicKit, handles DRM |
+
+Songs that aren't on the device play while they download: `SongDownload` writes the file and can fetch a part further on first, `SongReader` decodes it with a read that waits for the bytes, and `SongFeeder` gives the sound to the engine's player and pauses it when the download can't keep up. Always stop a player through `AudioEngine`, so its feeder is dropped too. The next song starts downloading once the current one is complete.
 
 ### Source adapter pattern
 

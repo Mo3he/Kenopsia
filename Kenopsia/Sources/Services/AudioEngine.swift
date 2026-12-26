@@ -60,6 +60,67 @@ final class AudioEngine {
         return g
     }
 
+    // MARK: - Songs that are still downloading
+    /// What feeds each player, when it isn't playing a finished file.
+    private var feeders: [ObjectIdentifier: SongFeeder] = [:]
+    private var activeFeeder: SongFeeder? { lock.withLock { feeders[ObjectIdentifier(isUsingPlayerA ? playerA : playerB)] } }
+
+    /// Call before stopping a player, or its feeder goes on giving it sound.
+    private func dropFeeder(of player: AVAudioPlayerNode) {
+        lock.withLock { feeders.removeValue(forKey: ObjectIdentifier(player)) }?.cancel()
+    }
+
+    /// The active song has to wait for its download (true), or goes on (false).
+    var onWaitingForDownload: ((Bool) -> Void)?
+    var onDownloadFailed: ((Error) -> Void)?
+
+    /// Gets the active player ready for a song that is still downloading. Wait for the
+    /// feeder's `enoughToPlay()`, then call its `play()`.
+    func prepare(download: SongDownload, expectedDuration: Double, replayGainDB: Float?, at seconds: Double) throws -> SongFeeder {
+        try ensureRunning()
+        guard engine.isRunning, !engine.outputConnectionPoints(for: activePlayer, outputBus: 0).isEmpty else {
+            throw NSError(domain: AVFoundationErrorDomain, code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "Player node not connected to engine"])
+        }
+        applyReplayGain(replayGainDB)
+        let player = activePlayer
+        let gen = nextGen(for: player)
+        dropFeeder(of: player)
+        player.stop()
+        let feeder = SongFeeder(player: player, download: download)
+        feeder.onEnd = { [weak self] in
+            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            self.handlePlaybackCompletion()
+        }
+        feeder.onWaiting = { [weak self] isWaiting in
+            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            self.onWaitingForDownload?(isWaiting)
+        }
+        feeder.onFailure = { [weak self] error in
+            guard let self, self.currentGenLocked(for: player) == gen else { return }
+            self.onDownloadFailed?(error)
+        }
+        lock.withLock { feeders[ObjectIdentifier(player)] = feeder }
+        feeder.start(at: seconds, expectedDuration: expectedDuration)
+        return feeder
+    }
+
+    func pause() {
+        if let activeFeeder { activeFeeder.pause() } else { activePlayer.pause() }
+    }
+
+    /// Stops a feeder from starting the sound by itself, for instance during a phone call.
+    func holdFeeder() { activeFeeder?.pause() }
+
+    /// Goes on after a pause. False when a downloading song doesn't have enough sound yet.
+    func resume() throws -> Bool {
+        // A phone call stops the engine. Playing without it crashes.
+        if !engine.isRunning { try engine.start() }
+        if let activeFeeder { return activeFeeder.play() }
+        activePlayer.play()
+        return true
+    }
+
     // MARK: - State
     private(set) var isRunning = false
     private var graphBuilt = false
@@ -185,8 +246,8 @@ final class AudioEngine {
         lock.lock()
         stagingIsReady = false
         lock.unlock()
-        nextGen(for: playerA); playerA.stop()
-        nextGen(for: playerB); playerB.stop()
+        nextGen(for: playerA); dropFeeder(of: playerA); playerA.stop()
+        nextGen(for: playerB); dropFeeder(of: playerB); playerB.stop()
         engine.stop()
         isRunning = false
     }
@@ -220,6 +281,7 @@ final class AudioEngine {
         guard remaining > 0 else { return }
         let player = activePlayer
         let gen = nextGen(for: player)
+        dropFeeder(of: player)
         player.stop()
         player.scheduleSegment(
             file, startingFrame: startSample,
@@ -240,8 +302,8 @@ final class AudioEngine {
         lock.lock()
         stagingIsReady = false
         lock.unlock()
-        nextGen(for: playerA); playerA.stop()
-        nextGen(for: playerB); playerB.stop()
+        nextGen(for: playerA); dropFeeder(of: playerA); playerA.stop()
+        nextGen(for: playerB); dropFeeder(of: playerB); playerB.stop()
     }
 
     /// Schedule a file for the active player and start playback.
@@ -258,6 +320,7 @@ final class AudioEngine {
         applyReplayGain(replayGainDB)
         let player = activePlayer
         let gen = nextGen(for: player)   // increment before stop so old callback is stale
+        dropFeeder(of: player)
         player.stop()
         player.scheduleFile(file, at: time, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             guard let self, self.currentGenLocked(for: player) == gen else { return }
@@ -278,6 +341,7 @@ final class AudioEngine {
         let playerName = player === playerA ? "A" : "B"
         PLog.scheduler.debug("scheduleNext: scheduling on player\(playerName, privacy: .public) file=\(file.url.lastPathComponent, privacy: .public)")
         nextGen(for: player)
+        dropFeeder(of: player)
         player.stop()
         // Reset volume to 1 in case a previous crossfade left it at 0 (e.g. fade was
         // cancelled before its final step ran). applyReplayGain will fine-tune it later.
@@ -312,6 +376,7 @@ final class AudioEngine {
             PLog.engine.debug("transition: gapless swap → player\(newActive, privacy: .public)")
             stagingPlayer.play()
             nextGen(for: activePlayer)   // invalidate before stopping old active player
+            dropFeeder(of: activePlayer)
             activePlayer.stop()
         }
         isUsingPlayerA.toggle()
@@ -336,6 +401,7 @@ final class AudioEngine {
         guard remaining > 0 else { return }
         let player = activePlayer
         let gen = nextGen(for: player)
+        dropFeeder(of: player)
         player.stop()
         player.scheduleSegment(
             file,
@@ -357,6 +423,7 @@ final class AudioEngine {
         stagingIsReady = false
         lock.unlock()
         nextGen(for: stagingPlayer)
+        dropFeeder(of: stagingPlayer)
         stagingPlayer.stop()
     }
 
@@ -443,6 +510,7 @@ final class AudioEngine {
                 staging.volume = fadeIn
                 if i == steps {
                     // Crossfade complete — stop old player and reset its volume for next use.
+                    self.dropFeeder(of: active)
                     active.stop()
                     active.volume = 1.0
                     // Apply the ReplayGain target volume now that the ramp is done.

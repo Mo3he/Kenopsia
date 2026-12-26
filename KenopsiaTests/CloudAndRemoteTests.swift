@@ -3,7 +3,7 @@ import XCTest
 
 // MARK: - Stand-in server
 /// Answers URLSession requests from a closure, so no real server is contacted.
-private final class StubProtocol: URLProtocol {
+final class StubProtocol: URLProtocol {
     static var handler: ((URLRequest, Data) -> (status: Int, mime: String, body: Data))?
     static var requests: [(request: URLRequest, body: Data)] = []
 

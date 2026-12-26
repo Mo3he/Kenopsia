@@ -67,8 +67,7 @@ enum RemoteFileFetcher {
         let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
         guard size > 0 else { throw SourceError.notAudio }
 
-        let mime = response.mimeType?.lowercased() ?? ""
-        guard mime.hasPrefix("text/") || mime.hasSuffix("json") || mime.hasSuffix("xml") else { return }
+        guard mayBeMessage(response) else { return }
         // An error reply is small. Some servers label real audio as text/plain, so a
         // large file still gets the benefit of the doubt.
         guard size < 64 * 1024 else { return }
@@ -81,6 +80,12 @@ enum RemoteFileFetcher {
             }
         }
         throw SourceError.notAudio
+    }
+
+    /// Whether the reply says it is text, as error messages do.
+    static func mayBeMessage(_ response: URLResponse) -> Bool {
+        let mime = response.mimeType?.lowercased() ?? ""
+        return mime.hasPrefix("text/") || mime.hasSuffix("json") || mime.hasSuffix("xml")
     }
 
     /// Reads the error code out of a Subsonic JSON or XML error reply.
