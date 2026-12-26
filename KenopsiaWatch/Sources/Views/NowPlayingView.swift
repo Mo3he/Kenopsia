@@ -5,6 +5,7 @@ import WatchKit
 /// The song, over its cover, with big buttons. The Crown changes the iPhone's volume.
 struct NowPlayingView: View {
     @EnvironmentObject private var phone: PhoneConnectivityService
+    private let isSmallWatch = WKInterfaceDevice.current().screenBounds.width < 170
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,18 +17,20 @@ struct NowPlayingView: View {
                     .minimumScaleFactor(0.8)
                 message
                     .font(.footnote)
-                    .lineLimit(2)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
             }
             .multilineTextAlignment(.center)
             Spacer(minLength: 4)
-            ProgressLine()
+            // A song that can't play has no progress; its reason needs the room.
+            if phone.playbackError.isEmpty { ProgressLine() }
             Spacer(minLength: 4)
             transport
             Spacer(minLength: 4)
             extras
         }
         .padding(.horizontal, 6)
-        .padding(.bottom, 12)
+        .padding(.bottom, isSmallWatch ? 4 : 12)
         .ignoresSafeArea(edges: .bottom)
         // Everything has to fit on one screen, also on a 40 mm Watch.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -57,7 +60,7 @@ struct NowPlayingView: View {
                             .font(.title2)
                     }
                 }
-                .frame(width: 54, height: 54)
+                .frame(width: isSmallWatch ? 44 : 54, height: isSmallWatch ? 44 : 54)
                 .background(Color.kenopsiaCyan, in: Circle())
                 .foregroundStyle(.black)
             }
@@ -71,7 +74,7 @@ struct NowPlayingView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.title3)
-                .frame(maxWidth: .infinity, minHeight: 50)
+                .frame(maxWidth: .infinity, minHeight: isSmallWatch ? 44 : 50)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
