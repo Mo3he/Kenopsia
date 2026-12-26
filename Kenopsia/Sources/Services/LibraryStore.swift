@@ -38,6 +38,9 @@ final class LibraryStore: ObservableObject {
             if let existingID = byURI[track.uri.stableKey] {
                 // Preserve accumulated stats from the existing record.
                 if let existing = tracks[existingID] {
+                    // A scan can only guess at cloud files (duration 0). Once a track has been
+                    // played its real tags are known, so don't replace them with the guess.
+                    if track.durationSeconds <= 0, existing.durationSeconds > 0 { continue }
                     track = Track(
                         id: existingID,
                         title: track.title, artist: track.artist, albumArtist: track.albumArtist,
@@ -48,12 +51,13 @@ final class LibraryStore: ObservableObject {
                         durationSeconds: track.durationSeconds, fileSizeBytes: track.fileSizeBytes,
                         bitrateBps: track.bitrateBps, sampleRateHz: track.sampleRateHz,
                         bitDepth: track.bitDepth, channelCount: track.channelCount,
-                        artworkCacheKey: track.artworkCacheKey,
+                        artworkCacheKey: track.artworkCacheKey ?? existing.artworkCacheKey,
                         replayGainTrack: track.replayGainTrack, replayGainAlbum: track.replayGainAlbum,
                         playCount: existing.playCount, lastPlayedAt: existing.lastPlayedAt,
                         dateAdded: existing.dateAdded,
                         isFavourited: existing.isFavourited, isExplicit: existing.isExplicit,
-                        bpm: track.bpm, acoustID: track.acoustID
+                        bpm: track.bpm, acoustID: track.acoustID ?? existing.acoustID,
+                        rating: existing.rating
                     )
                 }
                 tracks[existingID] = track

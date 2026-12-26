@@ -33,7 +33,7 @@ actor LibraryScanner {
         isScanning = true
 
         // Recursively expand any folder URLs to individual audio file URLs
-        var fileURLs: [URL] = []
+        var fileURLs: [(file: URL, root: URL)] = []
         for url in urls {
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
@@ -41,7 +41,9 @@ actor LibraryScanner {
                 let enumerator = FileManager.default.enumerator(
                     at: url,
                     includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles],
+                    // Hidden entries are filtered below: ".Song.mp3.icloud" stands for an
+                    // iCloud Drive file that hasn't been downloaded yet.
+                    options: [],
                     errorHandler: { failedURL, error in
                         // Permission failures and unreachable network paths surface here.
                         // Log and continue so a single bad subtree does not abort the scan.
@@ -49,21 +51,26 @@ actor LibraryScanner {
                         return true
                     }
                 )
-                while let fileURL = enumerator?.nextObject() as? URL {
+                while let entry = enumerator?.nextObject() as? URL {
+                    guard let fileURL = CloudFileDownloader.realFileURL(for: entry) else {
+                        enumerator?.skipDescendants()
+                        continue
+                    }
                     if AudioFormat(fileExtension: fileURL.pathExtension) != nil {
-                        fileURLs.append(fileURL)
+                        fileURLs.append((fileURL, url))
                     }
                 }
             } else if AudioFormat(fileExtension: url.pathExtension) != nil {
-                fileURLs.append(url)
+                fileURLs.append((url, url.deletingLastPathComponent()))
             }
         }
 
         progress = .scanning(scanned: 0, total: fileURLs.count)
         var newTracks: [Track] = []
-        for (i, fileURL) in fileURLs.enumerated() {
+        for (i, entry) in fileURLs.enumerated() {
+            guard !Task.isCancelled else { break }
             progress = .scanning(scanned: i + 1, total: fileURLs.count)
-            if let track = await readTrack(url: fileURL, sourceID: source.id) {
+            if let track = await readTrack(url: entry.file, root: entry.root, sourceID: source.id) {
                 newTracks.append(track)
             }
         }
@@ -91,8 +98,20 @@ actor LibraryScanner {
     }
 
     // MARK: - Private
-    private func readTrack(url: URL, sourceID: MusicSourceID) async -> Track? {
+    private func readTrack(url: URL, root: URL, sourceID: MusicSourceID) async -> Track? {
         guard let format = AudioFormat(fileExtension: url.pathExtension) else { return nil }
+        // Reading the tags of a file that is still in the cloud would download all of it,
+        // so a scan could pull down the whole music collection. List it by its folder
+        // names for now; the real tags are read once it has been played.
+        if CloudFileDownloader.needsDownload(url) {
+            let guess = PathMetadata(url: url, root: root)
+            return Track(
+                title: guess.title, artist: guess.artist, albumArtist: guess.artist,
+                album: guess.album, trackNumber: guess.trackNumber,
+                source: sourceID, uri: .localFile(path: url.resolvingSymlinksInPath().path),
+                format: format, durationSeconds: 0
+            )
+        }
         let meta = await metadataReader.read(url: url)
         let attrs = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
 

@@ -27,8 +27,12 @@ actor SourceResolver {
         switch track.uri {
         case .localFile(let path):
             let url = URL(fileURLWithPath: path)
-            // Fast path: file is where it was stored.
-            if FileManager.default.fileExists(atPath: url.path) { return url }
+            // Fast path: file is where it was stored (downloading it first if it is an
+            // iCloud Drive file that isn't on the device yet).
+            if FileManager.default.fileExists(atPath: url.path) || CloudFileDownloader.needsDownload(url) {
+                try await CloudFileDownloader.ensureLocal(url)
+                return url
+            }
             // Slow path: app was reinstalled and the sandbox container UUID changed.
             // Re-anchor any Documents/-relative path to the current container.
             if let docsRange = path.range(of: "/Documents/"),
@@ -37,7 +41,7 @@ actor SourceResolver {
                 let remapped = docsURL.appendingPathComponent(relative)
                 if FileManager.default.fileExists(atPath: remapped.path) { return remapped }
             }
-            return url
+            throw SourceError.fileNotFound
 
         case .remoteURL(let url):
             return url
@@ -53,9 +57,10 @@ actor SourceResolver {
             return try await adapter.streamURL(for: trackID)
 
         case .cloudFile(let provider, let fileID):
-            guard let adapter = adapters.values.first(where: {
-                ($0 as? CloudSourceAdapter)?.provider == provider
-            }) as? CloudSourceAdapter else {
+            // Ask the source the track came from. With two accounts of the same
+            // provider, any other adapter would sign the URL with the wrong token.
+            guard let adapter = adapters[track.source] as? CloudSourceAdapter,
+                  adapter.provider == provider else {
                 throw SourceError.adapterNotFound
             }
             return try await adapter.downloadURL(for: fileID)
@@ -66,15 +71,82 @@ actor SourceResolver {
             throw SourceError.appleMusicTrack
         }
     }
+
+    /// The session to download this track with. A Subsonic server with a self-signed
+    /// certificate needs its own session, or every download is refused.
+    func downloadSession(for track: Track) -> URLSession {
+        (adapters[track.source] as? SubsonicSourceAdapter)?.session ?? .shared
+    }
+
+    /// Forgets any cached sign-in for the track's source, so the next request signs in again.
+    func refreshSignIn(for track: Track) async {
+        await (adapters[track.source] as? CloudSourceAdapter)?.forgetSignIn()
+    }
 }
 
-enum SourceError: Error {
+enum SourceError: Error, Equatable {
     case adapterNotFound
     case authenticationFailed
     case networkUnavailable
     case fileNotFound
+    case serverError(status: Int)
+    /// The server sent something that isn't an audio file.
+    case notAudio
+    /// An iCloud Drive (or other Files provider) file could not be downloaded.
+    case cloudDownloadFailed
+    /// An iCloud Drive source that has no folder yet.
+    case noCloudFolder
     /// Sentinel: Apple Music tracks have no local URL; PlaybackService handles them via ApplicationMusicPlayer.
     case appleMusicTrack
+}
+
+// MARK: - Messages for people
+extension SourceError: LocalizedError {
+    var errorDescription: String? {
+        switch self {
+        case .adapterNotFound:
+            "This track's music source is no longer set up."
+        case .authenticationFailed:
+            "The server didn't accept the sign-in. Check the user name and password in Sources."
+        case .networkUnavailable:
+            "Can't reach the server. Check the address and your connection."
+        case .fileNotFound:
+            "The file isn't there any more. Scan the source again to update your library."
+        case .serverError(let status):
+            "The server reported a problem (error \(status)). Try again later."
+        case .notAudio:
+            "The server didn't send a playable audio file."
+        case .cloudDownloadFailed:
+            "The file couldn't be downloaded. Check your connection and that iCloud Drive is on."
+        case .noCloudFolder:
+            "Choose your music folder in iCloud Drive first."
+        case .appleMusicTrack:
+            "This track can only be played by Apple Music."
+        }
+    }
+
+    /// Plain-language text for any error met while scanning or playing.
+    static func message(for error: Error) -> String {
+        if let known = error as? SourceError { return known.localizedDescription }
+        if error is DLNAError { return "The media server sent an answer Kenopsia couldn't read." }
+        if error is DecodingError { return "The server sent an answer Kenopsia couldn't read. Check the address." }
+        guard let urlError = error as? URLError else { return error.localizedDescription }
+        switch urlError.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return "You're offline. Check your connection and try again."
+        case .timedOut:
+            return "The server took too long to answer."
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+            return "Can't reach the server. Check the address and your connection."
+        case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid, .secureConnectionFailed:
+            return "The server's security certificate isn't trusted. For a server at home, turn on \u{201C}Allow self-signed certificate\u{201D} in Sources."
+        case .appTransportSecurityRequiresSecureConnection:
+            return "iOS blocks unencrypted connections to this address. Use https://, or the server's IP address at home."
+        default:
+            return urlError.localizedDescription
+        }
+    }
 }
 
 // MARK: - Lenient TLS delegate (self-signed certificate support)
@@ -118,20 +190,21 @@ protocol MusicSourceAdapter: Actor {
 actor SubsonicSourceAdapter: MusicSourceAdapter {
     let sourceID: MusicSourceID
     private let config: SubsonicSourceConfig
-    private var session: URLSession
+    nonisolated let session: URLSession
 
     init(sourceID: MusicSourceID, config: SubsonicSourceConfig) {
         self.sourceID = sourceID
         self.config = config
-        if config.allowsSelfSignedCertificate,
-           let host = URLComponents(string: config.serverURL)?.host {
-            // Scoped TLS delegate that accepts self-signed certs from the configured
-            // host only. Used for home Navidrome/Subsonic installs on local networks.
-            let delegate = LenientTLSDelegate(trustedHost: host)
-            self.session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
-        } else {
-            self.session = URLSession.shared
-        }
+        self.session = Self.makeSession(serverURL: config.serverURL,
+                                        allowsSelfSigned: config.allowsSelfSignedCertificate)
+    }
+
+    static func makeSession(serverURL: String, allowsSelfSigned: Bool) -> URLSession {
+        guard allowsSelfSigned, let host = URLComponents(string: serverURL)?.host else { return .shared }
+        // Scoped TLS delegate that accepts self-signed certs from the configured
+        // host only. Used for home Navidrome/Subsonic installs on local networks.
+        return URLSession(configuration: .default, delegate: LenientTLSDelegate(trustedHost: host),
+                          delegateQueue: nil)
     }
 
     func fetchTracks() async throws -> [Track] {
@@ -149,6 +222,18 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
         ]
         guard let url = comps.url else { throw SourceError.networkUnavailable }
         return url
+    }
+
+    /// The server's own picture for a cover ID, or nil if it has none.
+    func coverArt(id: String) async -> Data? {
+        guard let (salt, token) = try? makeAuthTokens() else { return nil }
+        var comps = subsonicComponents(restPath: "/rest/getCoverArt.view")
+        comps.queryItems = authQueryItems(salt: salt, token: token) + [URLQueryItem(name: "id", value: id)]
+        guard let url = comps.url,
+              let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              response.mimeType?.hasPrefix("image/") == true else { return nil }
+        return data
     }
 
     // MARK: - Library fetch
@@ -339,9 +424,17 @@ actor CloudSourceAdapter: MusicSourceAdapter {
     private var b2AuthToken: String?
     private var b2DownloadBase: String?     // base URL for file downloads (not apiUrl)
     private var b2ApiURL: String?
+    private var b2AccountID: String?
+    private var b2BucketID: String?         // set when the key only opens one bucket
+    private var b2SignedInAt: Date = .distantPast
+    private let session: URLSession
+    private let readKey: @Sendable (String) throws -> String
 
-    init(sourceID: MusicSourceID, config: CloudSourceConfig) {
+    init(sourceID: MusicSourceID, config: CloudSourceConfig, session: URLSession = .shared,
+         readKey: @escaping @Sendable (String) throws -> String = { try KeychainHelper.shared.read(key: $0) }) {
         self.sourceID = sourceID
+        self.session = session
+        self.readKey = readKey
         self.provider = config.provider
         self.config = config
     }
@@ -352,7 +445,10 @@ actor CloudSourceAdapter: MusicSourceAdapter {
 
     func fetchTracks() async throws -> [Track] {
         switch config.provider {
-        case .iCloud:      return try await fetchICloudTracks()
+        // iOS only lets an app see the iCloud Drive files the user picks, so an iCloud
+        // source is a chosen folder (config .local) and never reaches this adapter.
+        // Getting here means the source was added before folders could be chosen.
+        case .iCloud:      throw SourceError.noCloudFolder
         case .backblaze:   return try await fetchBackblazeTracks()
         }
     }
@@ -360,135 +456,36 @@ actor CloudSourceAdapter: MusicSourceAdapter {
     func downloadURL(for fileID: String) async throws -> URL {
         switch config.provider {
         case .iCloud:
-            return URL(fileURLWithPath: fileID)
+            let url = URL(fileURLWithPath: fileID)
+            try await CloudFileDownloader.ensureLocal(url)
+            return url
 
         case .backblaze:
             // fileID is the full HTTPS download URL stored during fetchBackblazeTracks.
             // For private buckets we must include the Authorization token.
             // B2 supports passing the token as a query parameter so AVPlayer can open
             // the URL directly without custom headers.
-            guard var url = URL(string: fileID) else { throw SourceError.fileNotFound }
-            if let token = try? await authorizeB2().token {
-                var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) ?? URLComponents()
-                var items = comps.queryItems ?? []
-                items.append(URLQueryItem(name: "Authorization", value: token))
-                comps.queryItems = items
-                url = comps.url ?? url
+            guard let url = Self.encodedFileURL(fileID) else { throw SourceError.fileNotFound }
+            let token = try await authorizeB2().token
+            guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                throw SourceError.fileNotFound
             }
-            return url
+            comps.queryItems = [URLQueryItem(name: "Authorization", value: token)]
+            return comps.url ?? url
         }
     }
 
-    // MARK: - iCloud Drive
-    private func fetchICloudTracks() async throws -> [Track] {
-        // Phase 1: use NSMetadataQuery to discover files in iCloud ubiquitous storage.
-        // Collect (path, isLocal) pairs inside the completion callback, then resume.
-        struct DiscoveredFile { let path: String; let isLocal: Bool }
-        // All NSMetadataQuery work is confined to the main queue so NSMetadataQuery
-        // (non-Sendable) never crosses a concurrency boundary. Only `continuation`
-        // crosses, and CheckedContinuation is Sendable.
-        let discovered: [DiscoveredFile] = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.main.async {
-                let query = NSMetadataQuery()
-                query.searchScopes = [
-                    NSMetadataQueryUbiquitousDocumentsScope,
-                    NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope
-                ]
-                let exts = ["mp3", "flac", "m4a", "aac", "wav", "aiff", "ogg", "opus", "wv", "dsf"]
-                query.predicate = NSCompoundPredicate(orPredicateWithSubpredicates:
-                    exts.map { NSPredicate(format: "%K ENDSWITH[c] '.%@'", NSMetadataItemFSNameKey, $0) }
-                )
-                var observer: Any?
-                observer = NotificationCenter.default.addObserver(
-                    forName: .NSMetadataQueryDidFinishGathering, object: query, queue: .main
-                ) { _ in
-                    query.stop()
-                    if let obs = observer { NotificationCenter.default.removeObserver(obs) }
-                    let files: [DiscoveredFile] = (0..<query.resultCount).compactMap { i in
-                        guard let item = query.result(at: i) as? NSMetadataItem,
-                              let path = item.value(forAttribute: NSMetadataItemPathKey) as? String else { return nil }
-                        let statusRaw = item.value(forAttribute: NSMetadataUbiquitousItemDownloadingStatusKey) as? String
-                        let isLocal = statusRaw == NSMetadataUbiquitousItemDownloadingStatusCurrent
-                        return DiscoveredFile(path: path, isLocal: isLocal)
-                    }
-                    continuation.resume(returning: files)
-                }
-                query.start()
-            }
-        }
+    func forgetSignIn() { b2SignedInAt = .distantPast }
 
-        // Phase 2: for locally downloaded files read full metadata via AVFoundation;
-        // for cloud stubs derive title/artist/album from the path structure.
-        let reader = MetadataReader()
-        let sid = sourceID
-        return await withTaskGroup(of: Track?.self) { group in
-            for file in discovered {
-                group.addTask {
-                    let url = URL(fileURLWithPath: file.path)
-                    try? FileManager.default.startDownloadingUbiquitousItem(at: url)
-                    guard let format = AudioFormat(fileExtension: url.pathExtension) else { return nil }
-
-                    if file.isLocal {
-                        let meta = await reader.read(url: url)
-                        var artKey: String? = nil
-                        if let artData = meta.artworkData, !artData.isEmpty {
-                            artKey = "icloud_\(abs(file.path.hashValue))"
-                            ArtworkCache.shared.store(imageData: artData, forKey: artKey!)
-                        }
-                        return Track(
-                            title:           meta.title ?? url.deletingPathExtension().lastPathComponent,
-                            artist:          meta.artist ?? "",
-                            albumArtist:     meta.albumArtist ?? meta.artist ?? "",
-                            album:           meta.album ?? "",
-                            genre:           meta.genre ?? "",
-                            year:            meta.year,
-                            trackNumber:     meta.trackNumber,
-                            discNumber:      meta.discNumber,
-                            composer:        meta.composer ?? "",
-                            source:          sid,
-                            uri:             .cloudFile(provider: .iCloud, fileID: file.path),
-                            format:          format,
-                            durationSeconds: meta.duration ?? 0,
-                            bitrateBps:      meta.bitrateBps,
-                            sampleRateHz:    meta.sampleRateHz,
-                            bitDepth:        meta.bitDepth,
-                            channelCount:    meta.channelCount,
-                            artworkCacheKey: artKey
-                        )
-                    } else {
-                        // Cloud stub: derive what we can from the path structure.
-                        let (title, artist, album) = CloudSourceAdapter.heuristicMetadata(from: url)
-                        return Track(
-                            title:  title,
-                            artist: artist,
-                            album:  album,
-                            source: sid,
-                            uri:    .cloudFile(provider: .iCloud, fileID: file.path),
-                            format: format,
-                            durationSeconds: 0
-                        )
-                    }
-                }
-            }
-            var results: [Track] = []
-            for await track in group { if let t = track { results.append(t) } }
-            return results
-        }
-    }
-
-    /// Extracts title / artist / album from path components using common folder conventions.
-    /// Handles "Artist/Album/Track.ext" depth; falls back gracefully for shallower trees.
-    static func heuristicMetadata(from url: URL) -> (title: String, artist: String, album: String) {
-        let title  = url.deletingPathExtension().lastPathComponent
-        let parent = url.deletingLastPathComponent().lastPathComponent
-        let grandp = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
-        if !grandp.isEmpty && grandp != "." && grandp != "/" {
-            return (title: title, artist: grandp, album: parent)
-        }
-        if !parent.isEmpty && parent != "." && parent != "/" {
-            return (title: title, artist: "", album: parent)
-        }
-        return (title: title, artist: "", album: "")
+    /// B2 file names are stored as they are ("Rock & Roll/02 Song #1.mp3"), so they must
+    /// be percent-encoded before use or '#', '?' and '%' cut the address short.
+    static func encodedFileURL(_ raw: String) -> URL? {
+        guard let marker = raw.range(of: "/file/") else { return URL(string: raw) }
+        var allowed = CharacterSet.alphanumerics.intersection(CharacterSet(charactersIn: "\u{0}"..."\u{7F}"))
+        allowed.insert(charactersIn: "-._~/")
+        guard let path = raw[marker.upperBound...]
+            .addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return URL(string: String(raw[..<marker.upperBound]) + path)
     }
 
     // MARK: - Backblaze B2
@@ -496,19 +493,22 @@ actor CloudSourceAdapter: MusicSourceAdapter {
 
     /// Returns cached auth credentials or performs a fresh b2_authorize_account call.
     private func authorizeB2() async throws -> (token: String, apiURL: String, downloadBase: String) {
-        if let token = b2AuthToken, let api = b2ApiURL, let dl = b2DownloadBase {
+        // Tokens last at most 24 hours; sign in again well before that.
+        if let token = b2AuthToken, let api = b2ApiURL, let dl = b2DownloadBase,
+           Date().timeIntervalSince(b2SignedInAt) < 20 * 3600 {
             return (token, api, dl)
         }
         guard !config.accountID.isEmpty,
-              let appKey = try? KeychainHelper.shared.read(key: config.keychainKey) else {
+              let appKey = try? readKey(config.keychainKey) else {
             throw SourceError.authenticationFailed
         }
         let credential = Data("\(config.accountID):\(appKey)".utf8).base64EncodedString()
         var authReq = URLRequest(url: URL(string: "https://api.backblazeb2.com/b2api/v3/b2_authorize_account")!)
         authReq.setValue("Basic \(credential)", forHTTPHeaderField: "Authorization")
-        let (authData, _) = try await URLSession.shared.data(for: authReq)
+        let authData = try await b2Data(for: authReq)
 
         struct B2Auth: Decodable {
+            let accountId: String
             let authorizationToken: String
             let apiInfo: APIInfo
             struct APIInfo: Decodable {
@@ -524,23 +524,26 @@ actor CloudSourceAdapter: MusicSourceAdapter {
         b2AuthToken = auth.authorizationToken
         b2ApiURL    = auth.apiInfo.storageApi.apiUrl
         b2DownloadBase = auth.apiInfo.storageApi.downloadUrl
+        b2AccountID = auth.accountId
+        b2BucketID = auth.apiInfo.storageApi.bucketId
+        b2SignedInAt = Date()
         return (auth.authorizationToken, auth.apiInfo.storageApi.apiUrl, auth.apiInfo.storageApi.downloadUrl)
     }
 
     private func fetchBackblazeTracks() async throws -> [Track] {
         let (authToken, apiURL, downloadBase) = try await authorizeB2()
 
-        // 2. List buckets
-        var listReq = URLRequest(url: URL(string: "\(apiURL)/b2api/v3/b2_list_buckets")!)
-        listReq.setValue(authToken, forHTTPHeaderField: "Authorization")
-        let (bucketsData, _) = try await URLSession.shared.data(for: listReq)
+        // 2. List buckets. B2 requires the account ID here, and a key limited to one
+        // bucket must also name that bucket.
+        var bucketParams: [String: Any] = ["accountId": b2AccountID ?? ""]
+        if let only = b2BucketID { bucketParams["bucketId"] = only }
+        let bucketsData = try await b2Post("\(apiURL)/b2api/v3/b2_list_buckets", bucketParams, token: authToken)
 
         struct B2Buckets: Decodable { let buckets: [B2Bucket] }
         struct B2Bucket: Decodable { let bucketId: String; let bucketName: String }
-        let buckets = (try? JSONDecoder().decode(B2Buckets.self, from: bucketsData))?.buckets ?? []
+        let buckets = try JSONDecoder().decode(B2Buckets.self, from: bucketsData).buckets
 
         // 3. List files in each bucket, optionally scoped to rootPath prefix.
-        let audioExts = Set(["mp3", "flac", "m4a", "aac", "wav", "aiff", "ogg", "opus", "wv"])
         // rootPath "/" means no prefix filter; any other value scopes to that prefix.
         let prefix = (config.rootPath == "/" || config.rootPath.isEmpty)
             ? ""
@@ -552,39 +555,59 @@ actor CloudSourceAdapter: MusicSourceAdapter {
                 var params: [String: Any] = ["bucketId": bucket.bucketId, "maxFileCount": 1000]
                 if let start = startFileName { params["startFileName"] = start }
                 if !prefix.isEmpty { params["prefix"] = prefix + "/" }
-                var listFilesReq = URLRequest(url: URL(string: "\(apiURL)/b2api/v3/b2_list_file_names")!)
-                listFilesReq.setValue(authToken, forHTTPHeaderField: "Authorization")
-                listFilesReq.httpMethod = "POST"
-                listFilesReq.httpBody = try? JSONSerialization.data(withJSONObject: params)
-                listFilesReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                let (filesData, _) = try await URLSession.shared.data(for: listFilesReq)
+                let filesData = try await b2Post("\(apiURL)/b2api/v3/b2_list_file_names", params, token: authToken)
 
                 struct B2FileList: Decodable { let files: [B2File]; let nextFileName: String? }
                 struct B2File: Decodable { let fileId: String; let fileName: String; let contentLength: Int64 }
-                guard let list = try? JSONDecoder().decode(B2FileList.self, from: filesData) else { break }
+                let list = try JSONDecoder().decode(B2FileList.self, from: filesData)
 
                 for file in list.files {
-                    let ext = (file.fileName as NSString).pathExtension.lowercased()
-                    guard audioExts.contains(ext) else { continue }
+                    // Skip formats iOS can't decode, and Mac "._" companion files.
+                    let ext = (file.fileName as NSString).pathExtension
+                    guard let format = AudioFormat(fileExtension: ext),
+                          !(file.fileName as NSString).lastPathComponent.hasPrefix(".") else { continue }
                     // Use downloadBase (not apiURL) for the correct B2 download endpoint.
                     let downloadURL = "\(downloadBase)/file/\(bucket.bucketName)/\(file.fileName)"
-                    // Derive title/artist/album from the path structure (Artist/Album/Track.ext).
-                    let fileURL = URL(fileURLWithPath: file.fileName)
-                    let (title, artist, album) = CloudSourceAdapter.heuristicMetadata(from: fileURL)
+                    // Tags can't be read without downloading, so go by the folder names.
+                    let meta = PathMetadata(components: file.fileName.split(separator: "/").map(String.init))
                     tracks.append(Track(
-                        title:  title,
-                        artist: artist,
-                        album:  album,
-                        source: sourceID,
-                        uri:    .cloudFile(provider: .backblaze, fileID: downloadURL),
-                        format: AudioFormat(fileExtension: ext) ?? .mp3,
-                        durationSeconds: 0
+                        title:           meta.title,
+                        artist:          meta.artist,
+                        albumArtist:     meta.artist,
+                        album:           meta.album,
+                        trackNumber:     meta.trackNumber,
+                        source:          sourceID,
+                        uri:             .cloudFile(provider: .backblaze, fileID: downloadURL),
+                        format:          format,
+                        durationSeconds: 0,
+                        fileSizeBytes:   Int(file.contentLength)
                     ))
                 }
                 startFileName = list.nextFileName
             } while startFileName != nil
         }
         return tracks
+    }
+
+    private func b2Post(_ address: String, _ params: [String: Any], token: String) async throws -> Data {
+        guard let url = URL(string: address) else { throw SourceError.networkUnavailable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: params)
+        return try await b2Data(for: request)
+    }
+
+    private func b2Data(for request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200...299: return data
+        case 401, 403:
+            forgetSignIn()
+            throw SourceError.authenticationFailed
+        case let status: throw SourceError.serverError(status: status)
+        }
     }
 }
 

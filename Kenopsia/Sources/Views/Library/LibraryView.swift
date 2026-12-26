@@ -434,10 +434,19 @@ struct AlbumGridCell: View {
         resolvedKey = key
         artworkImage = ArtworkCache.shared.gridImage(forKey: key)
         if artworkImage == nil {
+            // A server album has its own cover, stored under the key this cell shows.
+            let owner = album.artworkCacheKey.flatMap { key in
+                album.trackIDs.lazy.compactMap { LibraryStore.shared.tracks[$0] }
+                    .first { $0.artworkCacheKey == key }
+            }
             Task {
-                await ArtworkFetchService.shared.fetchAlbumArtIfNeeded(
-                    artist: album.artist, album: album.title
-                )
+                if let owner {
+                    await ArtworkFetchService.shared.fetchIfNeeded(for: owner)
+                } else {
+                    await ArtworkFetchService.shared.fetchAlbumArtIfNeeded(
+                        artist: album.artist, album: album.title
+                    )
+                }
             }
         }
     }

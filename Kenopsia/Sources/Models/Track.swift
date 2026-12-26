@@ -116,6 +116,32 @@ struct Track: Identifiable, Hashable, Codable {
     }
 }
 
+extension Track {
+    /// Fills in what a file's own tags say, keeping the current value where a tag is missing.
+    mutating func apply(_ meta: MetadataReader.Metadata) {
+        func text(_ new: String?, _ old: String) -> String { new.flatMap { $0.isEmpty ? nil : $0 } ?? old }
+        title       = text(meta.title, title)
+        artist      = text(meta.artist, artist)
+        albumArtist = text(meta.albumArtist, text(meta.artist, albumArtist))
+        album       = text(meta.album, album)
+        genre       = text(meta.genre, genre)
+        composer    = text(meta.composer, composer)
+        comment     = text(meta.comment, comment)
+        year            = meta.year ?? year
+        trackNumber     = meta.trackNumber ?? trackNumber
+        discNumber      = meta.discNumber ?? discNumber
+        if let seconds = meta.duration, seconds.isFinite, seconds > 0 { durationSeconds = seconds }
+        bitrateBps      = meta.bitrateBps ?? bitrateBps
+        sampleRateHz    = meta.sampleRateHz ?? sampleRateHz
+        bitDepth        = meta.bitDepth ?? bitDepth
+        channelCount    = meta.channelCount ?? channelCount
+        replayGainTrack = meta.replayGainTrack ?? replayGainTrack
+        replayGainAlbum = meta.replayGainAlbum ?? replayGainAlbum
+        bpm             = meta.bpm ?? bpm
+        isExplicit      = isExplicit || meta.isExplicit
+    }
+}
+
 // MARK: - TrackURI
 /// Opaque location of a track. Each source type uses a different backing value.
 enum TrackURI: Hashable, Codable {
