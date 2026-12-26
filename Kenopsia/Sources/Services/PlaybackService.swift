@@ -427,6 +427,8 @@ final class PlaybackService: ObservableObject {
     }
 
     var meter: SpectrumMeter { engine.meter }
+    /// Only songs that go through the engine can be measured, not radio.
+    var canShowSpectrum: Bool { !currentPathIsStream && !currentPathIsAppleMusic && !currentPathIsCast }
 
     // MARK: - Queue management (pass-through)
     func enqueue(_ track: Track) { queue.enqueue(track) }
@@ -1480,6 +1482,7 @@ final class PlaybackService: ObservableObject {
             stallTickCount = 0
             return
         }
+        engine.checkMetering()
         let player = engine.activePlayer
         guard let nodeTime = player.lastRenderTime,
               nodeTime.isSampleTimeValid,
@@ -1702,6 +1705,8 @@ final class PlaybackService: ObservableObject {
                 guard let info = notification.userInfo,
                       let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
                       let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+                // A phone call or Siri doesn't stop a speaker.
+                guard !self.currentPathIsCast else { return }
 
                 switch type {
                 case .began:

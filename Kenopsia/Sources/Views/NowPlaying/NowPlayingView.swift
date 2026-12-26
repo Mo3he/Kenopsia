@@ -122,7 +122,7 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 8)
 
-            if vuMeterEnabled, !isShort, !isAppleMusicTrack, !castService.isCasting {
+            if vuMeterEnabled, !isShort, !isAppleMusicTrack, !castService.isCasting, player.canShowSpectrum {
                 vuMeter
                     .padding(.horizontal, 24)
                     .padding(.bottom, 14)

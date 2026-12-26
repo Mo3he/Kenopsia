@@ -26,6 +26,8 @@ final class SpectrumMeter: @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [(time: CFTimeInterval, bands: [Float])] = []
     private var watchers = 0
+    private var lastBlock: CFTimeInterval = 0
+    private var soundDelay: Double = 0
 
     init() {
         setup = vDSP_create_fftsetup(11, FFTRadix(kFFTRadix2))!
@@ -57,18 +59,30 @@ final class SpectrumMeter: @unchecked Sendable {
         }
     }
 
+    /// How much later the sound is heard than it is played: little on the phone itself, up to
+    /// two seconds with AirPlay. The bars wait for it.
+    func setSoundDelay(_ seconds: Double) { lock.withLock { soundDelay = min(max(0, seconds), 3) } }
+
+    /// Seconds since the engine last handed over sound.
+    func silence(at time: CFTimeInterval) -> Double { lock.withLock { time - lastBlock } }
+
     // MARK: - Writing
     /// Called on the audio thread with what was just played.
     func add(_ buffer: AVAudioPCMBuffer) {
-        guard lock.withLock({ watchers > 0 }), let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return }
+        let now = CACurrentMediaTime()
+        let (isWatched, delay) = lock.withLock { () -> (Bool, Double) in
+            lastBlock = now
+            return (watchers > 0, soundDelay)
+        }
+        guard isWatched, let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return }
         let count = Int(buffer.frameLength)
         var mono = [Float](repeating: 0, count: count)
         let used = min(Int(buffer.format.channelCount), 2)
         for channel in 0..<used { vDSP_vadd(mono, 1, channels[channel], 1, &mono, 1, vDSP_Length(count)) }
         var share = 1 / Float(used)
         vDSP_vsmul(mono, 1, &share, &mono, 1, vDSP_Length(count))
-        let rate = buffer.format.sampleRate, now = CACurrentMediaTime()
-        queue.async { [weak self] in self?.process(mono, sampleRate: rate, arrivedAt: now) }
+        let rate = buffer.format.sampleRate
+        queue.async { [weak self] in self?.process(mono, sampleRate: rate, arrivedAt: now + delay) }
     }
 
     func reset() {

@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import Kenopsia
 
@@ -462,6 +463,83 @@ final class NextSongFetchTests: XCTestCase {
         XCTAssertEqual((0..<4).map(requested), [1, 1, 1, 1])
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertLessThanOrEqual(tempFiles().count, 2, "played songs should be deleted")
+    }
+
+    /// iOS can stop the engine while it isn't used, for instance while casting. Songs then have to
+    /// go through it again: the backup player has no visualizer, equalizer or gapless.
+    func testUsesTheEngineAgainAfterTheSystemStoppedIt() async throws {
+        start(songs: 3, seconds: 6, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing }
+        service.pause()
+        try XCTUnwrap(engine.activePlayer.engine).stop()
+
+        service.next()
+        try await wait("next song") { service.state.status == .playing && service.state.currentTrackID == tracks[1].id }
+        XCTAssertEqual(engine.activePlayer.engine?.isRunning, true)
+        XCTAssertTrue(engine.activePlayer.isPlaying, "the song plays through the backup player")
+
+        engine.meter.startWatching()
+        defer { engine.meter.stopWatching() }
+        try await wait("visualizer", seconds: 3) { engine.meter.levels(at: CACurrentMediaTime()).contains { $0 > 0 } }
+    }
+
+    /// The visualizer has to move whenever a song plays, whatever happened before.
+    func testVisualizerKeepsMoving() async throws {
+        start(songs: 6, seconds: 20, crossfade: 0)
+        engine.meter.startWatching()
+        defer { engine.meter.stopWatching() }
+        try await wait("first song") { service.state.status == .playing }
+        let system = try XCTUnwrap(engine.activePlayer.engine)
+        func moves(_ when: String) async throws {
+            try await wait("playing \(when)", seconds: 5) { service.state.status == .playing }
+            // Leave out what was measured before.
+            engine.meter.reset()
+            try await wait("visualizer \(when)", seconds: 5) { engine.meter.levels(at: CACurrentMediaTime()).contains { $0 > 0 } }
+            let position = service.state.positionSeconds
+            try await wait("song goes on \(when)", seconds: 3) { service.state.positionSeconds > position }
+            XCTAssertTrue(service.canShowSpectrum, when)
+        }
+        try await moves("at the start")
+
+        service.pause(); try await Task.sleep(for: .milliseconds(300)); service.togglePlayPause()
+        try await moves("after a pause")
+
+        service.seek(to: 8)
+        try await moves("after skipping within the song")
+
+        service.next()
+        try await moves("in the next song")
+
+        // Headphones plugged in: iOS stops the engine and says so.
+        system.stop()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: system)
+        try await moves("after changing speakers")
+
+        // A phone call, or a long pause: iOS stops the engine and says nothing.
+        service.pause(); system.stop(); service.togglePlayPause()
+        try await moves("after a long pause")
+
+        service.stop(); system.stop(); service.play()
+        try await moves("after stopping")
+
+        // The feed itself is lost.
+        system.mainMixerNode.removeTap(onBus: 0)
+        try await moves("after losing the feed")
+    }
+
+    func testBarsWaitForALateSpeaker() {
+        let meter = SpectrumMeter()
+        meter.startWatching()
+        meter.setSoundDelay(2)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410)!
+        buffer.frameLength = 4410
+        for i in 0..<4410 { buffer.floatChannelData![0][i] = sin(Float(i) * 0.06) * 0.5 }
+        let now = CACurrentMediaTime()
+        meter.add(buffer)
+        Thread.sleep(forTimeInterval: 0.2)
+        XCTAssertFalse(meter.levels(at: now + 0.1).contains { $0 > 0 })
+        XCTAssertTrue(meter.levels(at: now + 2.05).contains { $0 > 0 })
     }
 
     func testCrossfadeStartsBeforeTheSongEnds() async throws {

@@ -45,6 +45,7 @@ final class PlayerViewModel: ObservableObject {
     func setSleepTimer(_ timer: PlaybackService.SleepTimer?) { playback.setSleepTimer(timer) }
 
     var meter: SpectrumMeter { playback.meter }
+    var canShowSpectrum: Bool { playback.canShowSpectrum }
 
     func play(track: Track) {
         playback.enqueue(tracks: [track], playImmediately: true)

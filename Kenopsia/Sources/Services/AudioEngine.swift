@@ -115,7 +115,7 @@ final class AudioEngine {
     /// Goes on after a pause. False when a downloading song doesn't have enough sound yet.
     func resume() throws -> Bool {
         // A phone call stops the engine. Playing without it crashes.
-        if !engine.isRunning { try engine.start() }
+        try ensureRunning()
         if let activeFeeder { return activeFeeder.play() }
         activePlayer.play()
         return true
@@ -259,10 +259,7 @@ final class AudioEngine {
     /// reliable even when the engine was restarted by a route change or
     /// interruption and the player node's queued audio was cleared.
     func resumeActivePlayer(at seconds: Double, in file: AVAudioFile) throws {
-        if !engine.isRunning {
-            isRunning = false   // clear stale flag so start() can proceed
-            try start()
-        }
+        try ensureRunning()
         // An engine restart drops every scheduled buffer, including the staging
         // player's. Leaving stagingIsReady == true would let transition() report
         // success and crossfade into a silent node, so clear it here — the caller
@@ -590,6 +587,7 @@ final class AudioEngine {
     // MARK: - Spectrum metering
     let meter = SpectrumMeter()
     private var isMeteringInstalled = false
+    private var meteringSince: CFTimeInterval = 0
 
     private func startMetering() {
         guard !isMeteringInstalled, engine.isRunning else { return }
@@ -598,6 +596,18 @@ final class AudioEngine {
             meter.add(buffer)
         }
         isMeteringInstalled = true
+        meteringSince = CACurrentMediaTime()
+    }
+
+    /// Call now and then while a song plays. Starts the meter again if it no longer gets any
+    /// sound, and keeps it in step with the speaker or headphones.
+    func checkMetering() {
+        meter.setSoundDelay(AVAudioSession.sharedInstance().outputLatency)
+        let now = CACurrentMediaTime()
+        guard isRunning, engine.isRunning, meter.silence(at: now) > 1.5, now - meteringSince > 1.5 else { return }
+        PLog.engine.warning("the meter gets no sound, starting it again")
+        stopMetering()
+        startMetering()
     }
 
     private func stopMetering() {
@@ -609,6 +619,9 @@ final class AudioEngine {
 
     // MARK: - Helpers
     private func ensureRunning() throws {
+        // iOS stops an engine that isn't playing, for instance while casting or during a phone
+        // call, and doesn't always say so.
+        if !engine.isRunning { isRunning = false }
         if !isRunning { try start() }
     }
 
