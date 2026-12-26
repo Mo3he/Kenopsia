@@ -1833,9 +1833,9 @@ final class PlaybackService: ObservableObject {
         stopPositionTimer()
         state = demoState
         queue.replace(with: demoQueue.tracks, startAt: demoQueue.currentIndex)
-        currentLyrics = ["Made-up words to try the lyrics", "A quiet street, the lights are low", "The radio is playing slow",
-                         "We leave the window open wide", "And let the evening come inside", "A longer line that has to go over two rows on a small phone",
-                         "Nobody here, but still a sound", "The empty rooms go round and round", "One more song before we go", "The last line of the song"]
+        currentLyrics = ["Rain on the roof and the kettle on", "A quiet street, the lights are low", "The radio is playing slow",
+                         "We leave the window open wide", "And let the evening come inside", "A train goes by on the other side of the river and the town",
+                         "Nobody here, but still a sound", "The empty rooms go round and round", "The street light hums along below", "One more song, and then we go home"]
             .enumerated().map { LyricsLine(id: UUID(), timestampSeconds: 20 + Double($0) * 15, text: $1) }
     }
 #endif

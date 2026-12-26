@@ -585,11 +585,11 @@ enum DemoDataProvider {
             LibraryStore.shared.save(playlist: playlist)
         }
 
-        // Freeze playback: "Idea" by Kai Engel paused at 1:42 (600×600 artwork looks best at full-bleed).
+        // Freeze playback: "Idea" by Kai Engel at 1:27, shown as playing without any sound (600×600 artwork looks best at full-bleed).
         let nowPlaying = tracks.first(where: { $0.id == ke1 }) ?? tracks[0]
         let nowPlayingIdx = tracks.firstIndex(where: { $0.id == ke1 }) ?? 0
         var demoState = PlayerState()
-        demoState.status = .paused
+        demoState.status = .playing
         demoState.currentTrackID = nowPlaying.id
         demoState.positionSeconds = 87
         demoState.durationSeconds = nowPlaying.durationSeconds

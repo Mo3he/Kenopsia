@@ -74,12 +74,11 @@ final class ScreenshotTests: XCTestCase {
 
     /// Open the Now Playing sheet by tapping the mini player.
     private func openNowPlaying() {
-        // The mini player shows "NOW PLAYING" text when not stopped.
         let miniPlayer = app.staticTexts["NOW PLAYING"].firstMatch
-        if miniPlayer.waitForExistence(timeout: 5) {
-            miniPlayer.tap()
-            Thread.sleep(forTimeInterval: 0.8)
-        }
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 15), "The small player did not appear")
+        miniPlayer.tap()
+        XCTAssertTrue(app.buttons["Visualizer"].firstMatch.waitForExistence(timeout: 15), "Now Playing did not open")
+        Thread.sleep(forTimeInterval: 0.8)
     }
 
     // MARK: - Screenshots
@@ -112,6 +111,27 @@ final class ScreenshotTests: XCTestCase {
     func test06_NowPlaying() throws {
         openNowPlaying()
         snapshot("06_now_playing")
+    }
+
+    func test06b_Visualizer() throws {
+        // A launch argument wins over the stored choice, so this run shows Rainbow.
+        app.terminate()
+        app.launchArguments = ["--demo-mode", "-visualizerStyle", "rainbow"]
+        app.launch()
+        openNowPlaying()
+        XCTAssertEqual(app.buttons["Visualizer"].firstMatch.value as? String, "Rainbow")
+        snapshot("13_visualizer")
+    }
+
+    func test06c_Lyrics() throws {
+        app.terminate()
+        app.launchArguments = ["--demo-mode", "-visualizerStyle", "pulse"]
+        app.launch()
+        openNowPlaying()
+        app.buttons["Lyrics"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Show Cover"].firstMatch.waitForExistence(timeout: 4), "Lyrics did not open")
+        Thread.sleep(forTimeInterval: 1.0)
+        snapshot("14_lyrics")
     }
 
     func test07_NowPlayingQueue() throws {
