@@ -99,7 +99,8 @@ struct NowPlayingView: View {
 
     private func controls(isWide: Bool, isShort: Bool) -> some View {
         VStack(spacing: 0) {
-            if isWide, !isShort { Spacer(minLength: 0) }
+            // Beside the cover: in the middle. Upright, the cover gets all the room that is left.
+            if isWide { Spacer(minLength: 0) }
 
             trackInfo
                 .padding(.top, isShort ? 0 : 14)
@@ -112,9 +113,6 @@ struct NowPlayingView: View {
                     .padding(.horizontal, 24)
                     .padding(.bottom, 6)
             }
-
-            // Upright, the cover gets all the room that is left.
-            if isWide { Spacer(minLength: 0) }
 
             if !isShort || player.playbackError == nil {
                 audioInfoRow
@@ -141,6 +139,8 @@ struct NowPlayingView: View {
 
             bottomToolbar
                 .padding(.vertical, isShort ? 4 : 14)
+
+            if isWide { Spacer(minLength: 0) }
         }
         .frame(maxWidth: isWide ? 480 : .infinity)
     }

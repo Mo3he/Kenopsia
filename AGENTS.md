@@ -55,6 +55,10 @@ Navidrome and Jellyfin both conform to `MusicServerAdapter`, and the songs of bo
 
 A server can have a second address for away from home. Always build a URL from `ServerAddress.current()`, never from `config.serverURL`. `account` stays based on the main address, or syncing would start afresh.
 
+### Screen shapes
+
+iPhones keep the tab bar, also unfolded: on an iPhone Duo the system moves it to the side. Keep `TabView(selection:)`, or the chosen tab is lost when folding. The small player sits inside each tab, never at a fixed distance from the bottom of the screen. Grids use adaptive columns, and `NowPlayingView` puts the cover beside the controls when it is wider than it is tall. Check sideways and on an iPhone Duo (closed, half open, open) after layout changes.
+
 ### LibraryStore (@MainActor)
 
 Tracks are merged by `TrackURI.stableKey`. Existing stats (playCount, lastPlayedAt, isFavourited) survive rescans. Saves to `library.json` in the App Group container (`group.net.mohome.kenopsia`).

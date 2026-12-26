@@ -1,7 +1,7 @@
 import SwiftUI
 
 // MARK: - ContentView
-/// Root view. Tab bar on iPhone; NavigationSplitView on iPad and Mac.
+/// Root view. Tab bar on iPhone, folded or not; NavigationSplitView on iPad and Mac.
 struct ContentView: View {
     @EnvironmentObject var player: PlayerViewModel
     @EnvironmentObject var library: LibraryViewModel
@@ -14,6 +14,9 @@ struct ContentView: View {
         CommandLine.arguments.contains("--demo-mode") ? .all : .automatic
     @State private var iPadSection: iPadSidebarSection = .library
     @State private var iPadSectionSet: Set<iPadSidebarSection> = [.library]
+
+    /// Kept here, or the tabs go back to the first one when an iPhone is folded or unfolded.
+    @State private var tab: iPadSidebarSection = .library
 
     private enum iPadSidebarSection: String, Hashable, CaseIterable {
         case library, vibe, sources, settings
@@ -50,6 +53,8 @@ struct ContentView: View {
     var body: some View {
         Group {
             #if os(iOS)
+            // By device and not by width: an unfolded iPhone keeps its tabs, which the system
+            // moves to the side, and nothing open is lost when it is folded.
             if UIDevice.current.userInterfaceIdiom == .pad {
                 iPadLayout
             } else {
@@ -77,24 +82,28 @@ struct ContentView: View {
 
     // MARK: - iPhone tab bar
     private var iPhoneLayout: some View {
-        TabView {
+        TabView(selection: $tab) {
             NavigationStack {
                 LibraryView()
             }
             .overlay(alignment: .bottom) { tabMiniPlayer }
             .tabItem { Label("Library", systemImage: "music.note.list") }
+            .tag(iPadSidebarSection.library)
 
             VibeView()
                 .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Vibe", systemImage: "waveform.circle.fill") }
+                .tag(iPadSidebarSection.vibe)
 
             SourcesView()
                 .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Sources", systemImage: "externaldrive") }
+                .tag(iPadSidebarSection.sources)
 
             SettingsView()
                 .overlay(alignment: .bottom) { tabMiniPlayer }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(iPadSidebarSection.settings)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if player.state.status != .stopped {

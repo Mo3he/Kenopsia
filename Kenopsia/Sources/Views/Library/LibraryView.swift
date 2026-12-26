@@ -121,6 +121,8 @@ struct LibraryView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
         }
+        // Not under the clock or the tabs, where an iPhone has those at the side.
+        .mask { Rectangle() }
     }
 
     private func sourceChip(label: String, id: MusicSourceID?) -> some View {
@@ -162,6 +164,8 @@ struct LibraryView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
         }
+        // Not under the clock or the tabs, where an iPhone has those at the side.
+        .mask { Rectangle() }
     }
 
     private var searchBar: some View {

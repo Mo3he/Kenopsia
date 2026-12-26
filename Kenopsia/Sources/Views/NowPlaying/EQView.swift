@@ -23,6 +23,7 @@ struct EQView: View {
                     }
                     .padding(.horizontal)
                 }
+                .padding(.top, 8)
 
                 // Band sliders
                 HStack(alignment: .bottom, spacing: 4) {
