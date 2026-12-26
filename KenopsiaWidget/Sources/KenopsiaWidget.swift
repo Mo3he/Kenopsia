@@ -67,7 +67,7 @@ struct NowPlayingProvider: TimelineProvider {
         let defaults = UserDefaults(suiteName: "group.net.mohome.kenopsia")
         guard let data = defaults?.data(forKey: "playerState"),
               let state = try? JSONDecoder().decode(PlayerState.self, from: data),
-              state.status == "playing" || state.status == "paused"
+              ["playing", "paused", "buffering"].contains(state.status)
         else { return .empty }
 
         // Read artwork from shared App Group cache folder.
@@ -93,7 +93,7 @@ struct NowPlayingProvider: TimelineProvider {
             title: state.nowPlayingTitle,
             artist: state.nowPlayingArtist,
             album: state.nowPlayingAlbum,
-            isPlaying: state.status == "playing",
+            isPlaying: state.status != "paused",
             artworkData: artworkData
         )
     }
@@ -146,7 +146,7 @@ struct SmallNowPlayingView: View {
             Button(intent: TogglePlayPauseIntent()) {
                 Image(systemName: entry.isPlaying ? "pause.fill" : "play.fill")
                     .font(.caption)
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Color.kenopsiaAccent)
             }
             .buttonStyle(.plain)
         }
@@ -180,7 +180,7 @@ struct MediumNowPlayingView: View {
                 Button(intent: TogglePlayPauseIntent()) {
                     Image(systemName: entry.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                         .font(.title2)
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(Color.kenopsiaAccent)
                 }
                 .buttonStyle(.plain)
             }
@@ -207,6 +207,12 @@ struct LockScreenInlineView: View {
     var body: some View {
         Label(entry.title, systemImage: entry.isPlaying ? "music.note" : "pause")
     }
+}
+
+// MARK: - Colour
+private extension Color {
+    /// The app's cyan, a little darker so it reads on light and dark widgets.
+    static let kenopsiaAccent = Color(red: 0, green: 0.65, blue: 0.69)
 }
 
 // MARK: - Artwork helper
