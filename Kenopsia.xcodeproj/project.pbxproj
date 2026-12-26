@@ -100,6 +100,7 @@
 		9D9DFBFAA8AD2BEB39CB8163 /* album_idea.jpg in Resources */ = {isa = PBXBuildFile; fileRef = A2C5BACFE5271CA0E8A4B614 /* album_idea.jpg */; };
 		9EAEB0E8FC3178D540708EBB /* artist_jahzzar.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 1B3BEE1246F77C338B23EFC0 /* artist_jahzzar.jpg */; };
 		9F0F318A4FCA8657F870FC27 /* MetadataFixerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2572EA4D7F01ABFF6C911C2B /* MetadataFixerView.swift */; };
+		9F2D2E29B6B8FEC77598E2A1 /* WikimediaPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0525650EB2F3CD795D29975 /* WikimediaPhotos.swift */; };
 		A1DF6F42253222F0D7DBF67F /* SpectrumMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 603580659D935565EFF1F4BE /* SpectrumMeter.swift */; };
 		A441DF25E463BA6A8034C8F6 /* TagWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B71DAFCF15B48F13B22EA2D /* TagWriter.swift */; };
 		A4B89ABBE19950D0257566E3 /* Queue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7C193B53D36D357C1E53ED92 /* Queue.swift */; };
@@ -314,6 +315,7 @@
 		AB1CB506657F6CCAA8923D8F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ABC75EE6DF8B8495BC96F63C /* GoogleCastOptionalUIResources.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = GoogleCastOptionalUIResources.bundle; sourceTree = "<group>"; };
 		AF7A6769F318030525DBC8B0 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		B0525650EB2F3CD795D29975 /* WikimediaPhotos.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WikimediaPhotos.swift; sourceTree = "<group>"; };
 		B261A0376A2AD232731440F0 /* Track.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Track.swift; sourceTree = "<group>"; };
 		B319F74123FDB8827A574E76 /* idea_01.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = idea_01.mp3; sourceTree = "<group>"; };
 		B4EFE0F562B29C5DC8F57983 /* KenopsiaScreenshots.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KenopsiaScreenshots.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -739,6 +741,7 @@
 				7B71DAFCF15B48F13B22EA2D /* TagWriter.swift */,
 				5F696B5BCFE7E07DDF6B4DFB /* WatchConnectivityService.swift */,
 				0E4AEA0E9E7073AF7F52A8F2 /* WatchLibrary.swift */,
+				B0525650EB2F3CD795D29975 /* WikimediaPhotos.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -1116,6 +1119,7 @@
 				773477F014E0B5057D46908B /* WatchConnectivityService.swift in Sources */,
 				8528A1144AA95B982E6B8041 /* WatchLibrary.swift in Sources */,
 				8CC9D144A64D8D5D0DE6B02D /* WatchLink.swift in Sources */,
+				9F2D2E29B6B8FEC77598E2A1 /* WikimediaPhotos.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

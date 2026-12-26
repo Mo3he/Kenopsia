@@ -625,16 +625,41 @@ final class RemoveCopiesTests: XCTestCase {
 // MARK: - Artist pictures
 final class ArtistPhotoTests: XCTestCase {
     func testOnlyTheSameArtistWithAPicture() throws {
-        let result = try JSONDecoder().decode(DeezerArtistResult.self, from: Data("""
-        {"data":[{"name":"Air Supply","picture_xl":"https://x.net/images/artist/1/a.jpg"},
-                 {"name":"AIR","picture_xl":"https://x.net/images/artist//a.jpg"},
-                 {"name":"Air","picture_xl":"https://x.net/images/artist/2/a.jpg"},
-                 {"name":"Maxïmo Park","picture_xl":"https://x.net/images/artist/3/a.jpg"}]}
+        let items = try JSONDecoder().decode(WikidataItems.self, from: Data("""
+        {"entities":{
+          "Q1":{"labels":{"en":{"language":"en","value":"Air Supply"}},"aliases":{},"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Supply.jpg"}},"rank":"normal"}]}},
+          "Q2":{"labels":{"en":{"value":"Air"}},"aliases":[],"claims":[]},
+          "Q3":{"labels":[],"aliases":{"fr":[{"value":"AIR"}]},"claims":{"P1":[{"mainsnak":{"datavalue":{"value":{"id":"Q5"}}}}],
+            "P18":[{"mainsnak":{"datavalue":{"value":"Old.jpg"}},"rank":"normal"},{"mainsnak":{"datavalue":{"value":"New.jpg"}},"rank":"preferred"}]}}}}
         """.utf8))
-        XCTAssertEqual(result.photo(of: "Air")?.absoluteString, "https://x.net/images/artist/2/a.jpg")
-        XCTAssertEqual(result.photo(of: "MAXIMO PARK")?.absoluteString, "https://x.net/images/artist/3/a.jpg")
-        XCTAssertNil(result.photo(of: "Airbourne"))
+        let order = ["Q1", "Q2", "Q3"]
+        XCTAssertEqual(items.photo(of: "Air", order: order), "New.jpg")
+        XCTAssertEqual(items.photo(of: "air supply", order: order), "Supply.jpg")
+        XCTAssertNil(items.photo(of: "Airbourne", order: order))
         XCTAssertFalse(AlbumMatch.isRealArtist("Various Artists"))
-        XCTAssertThrowsError(try JSONDecoder().decode(DeezerArtistResult.self, from: Data(#"{"error":{"code":4}}"#.utf8)))
+    }
+
+    func testCredit() throws {
+        let file = try JSONDecoder().decode(CommonsFile.self, from: Data("""
+        {"query":{"pages":[{"imageinfo":[{"thumburl":"https://x.org/960px-A.jpg","url":"https://x.org/A.jpg",
+          "descriptionurl":"https://x.org/File:A.jpg","extmetadata":{"LicenseShortName":{"value":"CC BY 2.0"},
+          "Artist":{"value":"<a href=\\"//x.org\\">Ann &amp; Bob</a>\\n"}}}]}]}}
+        """.utf8))
+        let (url, credit) = try XCTUnwrap(file.photo)
+        XCTAssertEqual(url.absoluteString, "https://x.org/960px-A.jpg")
+        XCTAssertEqual(credit, PhotoCredit(author: "Ann & Bob", license: "CC BY 2.0", page: URL(string: "https://x.org/File:A.jpg")!))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        credit.store(forKey: "k", in: defaults)
+        XCTAssertEqual(PhotoCredit.stored(forKey: "k", in: defaults), credit)
+    }
+
+    func testPicturesBecomeSquare() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        for size in [CGSize(width: 300, height: 100), CGSize(width: 100, height: 300)] {
+            let wide = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in }
+            let square = try XCTUnwrap(WikimediaPhotos.square(wide).flatMap(UIImage.init(data:)))
+            XCTAssertEqual(square.size, CGSize(width: 100, height: 100))
+        }
     }
 }

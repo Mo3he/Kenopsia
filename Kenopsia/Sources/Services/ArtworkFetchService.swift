@@ -235,8 +235,8 @@ actor ArtworkFetchService {
     /// Artists nobody has a picture of. Asked again after the next launch.
     private var artistsWithoutPhoto = Set<String>()
 
-    /// Fetch an artist photo if not already cached. Tries Deezer first (no key needed), then
-    /// TheAudioDB and Last.fm. Fire-and-forget safe.
+    /// Fetch an artist photo if not already cached. Tries Wikimedia Commons first (no key
+    /// needed), then Last.fm. Fire-and-forget safe.
     @discardableResult
     func fetchArtistPhotoIfNeeded(name: String) async -> String? {
         let key = Self.generateArtistPhotoKey(name: name)
@@ -245,51 +245,23 @@ actor ArtworkFetchService {
         guard !artistsWithoutPhoto.contains(key), !inFlight.contains(key) else { return nil }
         inFlight.insert(key)
         defer { inFlight.remove(key) }
-        let deezer = await fetchArtistPhotoFromDeezer(name: name)
-        var photo = deezer.photo
-        if photo == nil { photo = await fetchArtistPhotoFromAudioDB(name: name) }
-        if photo == nil { photo = await fetchArtistPhotoFromLastFm(name: name) }
-        guard let photo, UIImage(data: photo) != nil else {
-            // Without a connection it isn't the artist's fault.
-            if deezer.answered { artistsWithoutPhoto.insert(key) }
-            return nil
-        }
-        cache.store(imageData: photo, forKey: key)
-        return key
-    }
-
-    private func fetchArtistPhotoFromDeezer(name: String) async -> (photo: Data?, answered: Bool) {
-        var comps = URLComponents(string: "https://api.deezer.com/search/artist")!
-        comps.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "10")]
-        guard let url = comps.url,
-              let (data, _) = try? await session.data(from: url),
-              // Too many questions at once gets an error instead of a list.
-              let result = try? JSONDecoder().decode(DeezerArtistResult.self, from: data) else { return (nil, false) }
-        guard let photoURL = result.photo(of: name) else { return (nil, true) }
-        guard let (photo, response) = try? await session.data(from: photoURL),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return (nil, false) }
-        return (photo, true)
-    }
-
-    /// Uses the free key from TheAudioDB's documentation, which allows few requests a minute.
-    /// They have changed that key before.
-    private func fetchArtistPhotoFromAudioDB(name: String) async -> Data? {
-        var comps = URLComponents(string: "https://www.theaudiodb.com/api/v1/json/123/search.php")!
-        comps.queryItems = [URLQueryItem(name: "s", value: name)]
-        guard let url = comps.url else { return nil }
+        var answered = true
         do {
-            let (data, response) = try await session.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            let result = try JSONDecoder().decode(AudioDBArtistResult.self, from: data)
-            guard let artist = result.artists?.first(where: { AlbumMatch.isSameArtist($0.strArtist ?? "", name) }),
-                  let thumbString = artist.strArtistThumb,
-                  !thumbString.isEmpty,
-                  let thumbURL = URL(string: thumbString) else { return nil }
-            let (imageData, _) = try await session.data(from: thumbURL)
-            return imageData
+            if let photo = try await WikimediaPhotos(session: session).photo(of: name) {
+                photo.credit.store(forKey: key)
+                cache.store(imageData: photo.data, forKey: key)
+                return key
+            }
         } catch {
-            return nil
+            // Without a connection it isn't the artist's fault.
+            answered = false
         }
+        if let photo = await fetchArtistPhotoFromLastFm(name: name), UIImage(data: photo) != nil {
+            cache.store(imageData: photo, forKey: key)
+            return key
+        }
+        if answered { artistsWithoutPhoto.insert(key) }
+        return nil
     }
 
     /// Last.fm artist.getInfo fallback. Requires the same `lastFmAPIKey` that
@@ -413,34 +385,6 @@ private struct LastFmAlbumResult: Decodable {
         let text: String
         let size: String
         enum CodingKeys: String, CodingKey { case text = "#text"; case size }
-    }
-}
-
-// MARK: - TheAudioDB response models
-private struct AudioDBArtistResult: Decodable {
-    let artists: [AudioDBArtist]?
-    struct AudioDBArtist: Decodable {
-        let strArtist: String?
-        let strArtistThumb: String?
-    }
-}
-
-// MARK: - Deezer response models
-struct DeezerArtistResult: Decodable {
-    let data: [Artist]
-    struct Artist: Decodable {
-        let name: String
-        let picture_xl: String?
-    }
-
-    /// Only of an artist with exactly this name. Artists without a picture have an address
-    /// with nothing where the picture's name should be.
-    func photo(of name: String) -> URL? {
-        data.lazy
-            .filter { AlbumMatch.isSameArtist($0.name, name) }
-            .compactMap(\.picture_xl)
-            .first { !$0.contains("/artist//") }
-            .flatMap(URL.init(string:))
     }
 }
 

@@ -675,6 +675,8 @@ struct ArtistGridCell: View {
         resolvedKey = key
         artworkImage = ArtworkCache.shared.gridImage(forKey: key)
         if artworkImage == nil {
+            // Until there is a picture, and for artists nobody has one of.
+            artworkImage = artist.artworkCacheKey.flatMap { ArtworkCache.shared.gridImage(forKey: $0) }
             Task { await ArtworkFetchService.shared.fetchArtistPhotoIfNeeded(name: artist.name) }
         }
     }
@@ -732,6 +734,8 @@ struct ArtistRowView: View {
         resolvedKey = key
         artworkImage = ArtworkCache.shared.gridImage(forKey: key)
         if artworkImage == nil {
+            // Until there is a picture, and for artists nobody has one of.
+            artworkImage = artist.artworkCacheKey.flatMap { ArtworkCache.shared.gridImage(forKey: $0) }
             Task { await ArtworkFetchService.shared.fetchArtistPhotoIfNeeded(name: artist.name) }
         }
     }
@@ -1570,6 +1574,17 @@ struct ArtistDetailView: View {
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+                .listRowSeparator(.hidden)
+            }
+            if let credit = PhotoCredit.stored(forKey: ArtworkFetchService.generateArtistPhotoKey(name: artist.name)) {
+                Link(destination: credit.page) {
+                    Text("Artist photo: \(credit.author), \(credit.license), via Wikimedia Commons. Cropped.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 16, leading: 20, bottom: 16, trailing: 20))
                 .listRowSeparator(.hidden)
             }
         }
