@@ -135,6 +135,41 @@ final class LibraryStore: ObservableObject {
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
     }
 
+    /// Takes copies of songs out of the library, in one go. `keepers` says which song stays for
+    /// each one; it takes the copy's place in playlists and gets its heart and plays.
+    func removeCopies(keepers: [UUID: UUID]) {
+        var tracks = self.tracks
+        for (id, keeperID) in keepers where id != keeperID {
+            guard var keeper = tracks[keeperID], let copy = tracks.removeValue(forKey: id) else { continue }
+            keeper.isFavourited = keeper.isFavourited || copy.isFavourited
+            keeper.playCount += copy.playCount
+            keeper.rating = max(keeper.rating, copy.rating)
+            keeper.lastPlayedAt = [keeper.lastPlayedAt, copy.lastPlayedAt].compactMap { $0 }.max()
+            tracks[keeperID] = keeper
+        }
+        let gained = keepers.values.filter { tracks[$0]?.isFavourited == true && self.tracks[$0]?.isFavourited == false }
+        self.tracks = tracks
+
+        var changed: [Playlist] = []
+        for var playlist in playlists.values
+        where !playlist.isReadOnly && playlist.trackIDs.contains(where: { keepers[$0] != nil && tracks[$0] == nil }) {
+            var seen = Set<UUID>()
+            playlist.trackIDs = playlist.trackIDs
+                .map { tracks[$0] == nil ? keepers[$0] ?? $0 : $0 }
+                .filter { seen.insert($0).inserted }
+            playlist.dateModified = .now
+            changed.append(playlist)
+        }
+        if !changed.isEmpty {
+            playlists.merge(changed.map { ($0.id, $0) }) { $1 }
+        }
+        rebuildDerivedCollections()
+        save()
+        NotificationCenter.default.post(name: .libraryDidChange, object: nil)
+        changed.forEach { NotificationCenter.default.post(name: .playlistDidChange, object: $0) }
+        Set(gained).compactMap { tracks[$0] }.forEach { NotificationCenter.default.post(name: .favouriteDidChange, object: $0) }
+    }
+
     func removeTracks(from sourceID: MusicSourceID) {
         tracks = tracks.filter { $0.value.source != sourceID }
         playlists = playlists.filter { $0.value.server?.sourceID != sourceID.rawValue }

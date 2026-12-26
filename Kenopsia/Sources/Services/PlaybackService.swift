@@ -191,7 +191,7 @@ final class PlaybackService: ObservableObject {
         // Restore persisted queue so the user can resume where they left off.
         restoreQueue()
 
-        // React to Chromecast session lifecycle: auto-cast on connect, resume local on disconnect.
+        // React to Chromecast session lifecycle: auto-cast on connect, pause on the phone on disconnect.
         ChromecastService.shared.$isCasting
             .receive(on: DispatchQueue.main)
             .removeDuplicates()
@@ -981,17 +981,23 @@ final class PlaybackService: ObservableObject {
     }
 
     /// Called when the Cast session ends (user disconnects or session drops).
-    /// Resumes local playback from the last known cast position.
+    /// Leaves the song paused on the phone where the speaker was: someone who stops casting
+    /// wants silence, not the music from their pocket.
     private func handleCastSessionEnded(resumeFrom seconds: Double) {
         guard currentPathIsCast else { return }
         currentPathIsCast = false
         Task { await CastHTTPServer.shared.stop() }
-        guard state.status == .playing, let track = queue.currentTrack else { return }
         playGeneration += 1
         playTask?.cancel()
-        state.positionSeconds = seconds
-        positionOffset = seconds
-        playTask = Task { await resolveAndPlay(track: track, startAt: seconds) }
+        isResolving = false
+        stopPositionTimer()
+        guard state.status != .stopped, let track = queue.currentTrack else { return }
+        activeFileURL = nil
+        staged = nil
+        needsFullStart = true
+        show(track, pausedAt: seconds > 0 ? seconds : state.positionSeconds)
+        updateNowPlayingPlaybackRate(0)
+        writeStateToAppGroupNow()
     }
 
     /// Resolves the stream URL for `track` and loads it onto the Chromecast receiver.
@@ -1034,7 +1040,7 @@ final class PlaybackService: ObservableObject {
 
             guard !Task.isCancelled else { return }
 
-            let castSucceeded = ChromecastService.shared.cast(track: track, streamURL: castURL)
+            let castSucceeded = ChromecastService.shared.cast(track: track, streamURL: castURL, startAt: seconds)
 
             guard castSucceeded else {
                 print("[Cast] cast() returned false — remoteClient nil. Falling back to local.")

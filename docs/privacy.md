@@ -22,6 +22,7 @@ Kenopsia optionally connects to third-party services that you configure yourself
 - **Dropbox / Google Drive / OneDrive / Backblaze B2** — if you connect a cloud account, Kenopsia accesses only the audio files you have stored there. No data is shared with the app developer.
 - **LRCLIB** — Kenopsia fetches synced lyrics from lrclib.net. The track title, artist, and album name are sent in the request.
 - **MusicBrainz / iTunes Search API** — Kenopsia fetches album artwork using these public APIs. The album and artist name are sent in the request.
+- **Deezer / TheAudioDB** — Kenopsia looks up artist pictures here. Only the artist name is sent.
 
 ## Local Storage
 

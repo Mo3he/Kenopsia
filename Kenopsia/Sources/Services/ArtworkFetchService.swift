@@ -232,39 +232,57 @@ actor ArtworkFetchService {
             ?? ""
     }
 
-    /// Fetch an artist photo if not already cached. Tries TheAudioDB first,
-    /// falls back to Last.fm when TheAudioDB has no result or its demo API key
-    /// is rate-limited / disabled. Fire-and-forget safe.
+    /// Artists nobody has a picture of. Asked again after the next launch.
+    private var artistsWithoutPhoto = Set<String>()
+
+    /// Fetch an artist photo if not already cached. Tries Deezer first (no key needed), then
+    /// TheAudioDB and Last.fm. Fire-and-forget safe.
     @discardableResult
     func fetchArtistPhotoIfNeeded(name: String) async -> String? {
         let key = Self.generateArtistPhotoKey(name: name)
-        guard !key.isEmpty else { return nil }
+        guard !key.isEmpty, AlbumMatch.isRealArtist(name) else { return nil }
         guard !cache.hasArtwork(forKey: key) else { return key }
-        guard !inFlight.contains(key)        else { return key }
+        guard !artistsWithoutPhoto.contains(key), !inFlight.contains(key) else { return nil }
         inFlight.insert(key)
         defer { inFlight.remove(key) }
-        if let data = await fetchArtistPhotoFromAudioDB(name: name) {
-            cache.store(imageData: data, forKey: key)
-            return key
+        let deezer = await fetchArtistPhotoFromDeezer(name: name)
+        var photo = deezer.photo
+        if photo == nil { photo = await fetchArtistPhotoFromAudioDB(name: name) }
+        if photo == nil { photo = await fetchArtistPhotoFromLastFm(name: name) }
+        guard let photo, UIImage(data: photo) != nil else {
+            // Without a connection it isn't the artist's fault.
+            if deezer.answered { artistsWithoutPhoto.insert(key) }
+            return nil
         }
-        if let data = await fetchArtistPhotoFromLastFm(name: name) {
-            cache.store(imageData: data, forKey: key)
-            return key
-        }
-        return nil
+        cache.store(imageData: photo, forKey: key)
+        return key
     }
 
-    /// Free public endpoint (API key "2" is TheAudioDB's demo key — shared with
-    /// every tutorial app, rate-limited and may stop working without notice).
-    /// Returns the artist thumb — typically a square press/promo photo.
+    private func fetchArtistPhotoFromDeezer(name: String) async -> (photo: Data?, answered: Bool) {
+        var comps = URLComponents(string: "https://api.deezer.com/search/artist")!
+        comps.queryItems = [URLQueryItem(name: "q", value: name), URLQueryItem(name: "limit", value: "10")]
+        guard let url = comps.url,
+              let (data, _) = try? await session.data(from: url),
+              // Too many questions at once gets an error instead of a list.
+              let result = try? JSONDecoder().decode(DeezerArtistResult.self, from: data) else { return (nil, false) }
+        guard let photoURL = result.photo(of: name) else { return (nil, true) }
+        guard let (photo, response) = try? await session.data(from: photoURL),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return (nil, false) }
+        return (photo, true)
+    }
+
+    /// Uses the free key from TheAudioDB's documentation, which allows few requests a minute.
+    /// They have changed that key before.
     private func fetchArtistPhotoFromAudioDB(name: String) async -> Data? {
-        let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        guard let url = URL(string: "https://www.theaudiodb.com/api/v1/json/2/search.php?s=\(encoded)") else { return nil }
+        var comps = URLComponents(string: "https://www.theaudiodb.com/api/v1/json/123/search.php")!
+        comps.queryItems = [URLQueryItem(name: "s", value: name)]
+        guard let url = comps.url else { return nil }
         do {
             let (data, response) = try await session.data(from: url)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
             let result = try JSONDecoder().decode(AudioDBArtistResult.self, from: data)
-            guard let thumbString = result.artists?.first?.strArtistThumb,
+            guard let artist = result.artists?.first(where: { AlbumMatch.isSameArtist($0.strArtist ?? "", name) }),
+                  let thumbString = artist.strArtistThumb,
                   !thumbString.isEmpty,
                   let thumbURL = URL(string: thumbString) else { return nil }
             let (imageData, _) = try await session.data(from: thumbURL)
@@ -319,6 +337,18 @@ enum AlbumMatch {
         guard !wantedArtist.isEmpty, !gotArtist.isEmpty, !wantedAlbum.isEmpty else { return false }
         return wantedAlbum == gotAlbum
             && (contains(gotArtist, wantedArtist) || contains(wantedArtist, gotArtist))
+    }
+
+    static func isSameArtist(_ one: String, _ other: String) -> Bool {
+        let a = words(one), b = words(other)
+        // Some names are only signs, such as "!!!".
+        return a.isEmpty || b.isEmpty ? one.lowercased() == other.lowercased() : a == b
+    }
+
+    /// Not a name that stands for several artists, or for none.
+    static func isRealArtist(_ name: String) -> Bool {
+        !["", "various artists", "various", "va", "unknown artist", "[unknown artist]", "soundtrack"]
+            .contains(name.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     /// Drops "(Deluxe Edition)", "[Remastered]" and the "- Single" / "- EP" that iTunes adds.
@@ -390,7 +420,27 @@ private struct LastFmAlbumResult: Decodable {
 private struct AudioDBArtistResult: Decodable {
     let artists: [AudioDBArtist]?
     struct AudioDBArtist: Decodable {
+        let strArtist: String?
         let strArtistThumb: String?
+    }
+}
+
+// MARK: - Deezer response models
+struct DeezerArtistResult: Decodable {
+    let data: [Artist]
+    struct Artist: Decodable {
+        let name: String
+        let picture_xl: String?
+    }
+
+    /// Only of an artist with exactly this name. Artists without a picture have an address
+    /// with nothing where the picture's name should be.
+    func photo(of name: String) -> URL? {
+        data.lazy
+            .filter { AlbumMatch.isSameArtist($0.name, name) }
+            .compactMap(\.picture_xl)
+            .first { !$0.contains("/artist//") }
+            .flatMap(URL.init(string:))
     }
 }
 

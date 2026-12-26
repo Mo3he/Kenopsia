@@ -41,6 +41,8 @@ final class ChromecastService: NSObject, ObservableObject {
         let criteria = GCKDiscoveryCriteria(applicationID: kGCKDefaultMediaReceiverApplicationID)
         let options = GCKCastOptions(discoveryCriteria: criteria)
         options.suspendSessionsWhenBackgrounded = false
+        // Without this, "Stop Casting" only disconnects the phone and the speaker plays on.
+        options.stopReceiverApplicationWhenEndingSession = true
         GCKCastContext.setSharedInstanceWith(options)
         GCKCastContext.sharedInstance().useDefaultExpandedMediaControls = false
 #endif
@@ -56,7 +58,7 @@ final class ChromecastService: NSObject, ObservableObject {
 
     // MARK: - Media loading
     @discardableResult
-    func cast(track: Track, streamURL: URL) -> Bool {
+    func cast(track: Track, streamURL: URL, startAt seconds: Double = 0) -> Bool {
 #if canImport(GoogleCast)
         let hasClient = remoteClient != nil
         print("[Cast] cast() called. remoteClient available: \(hasClient). URL: \(streamURL)")
@@ -84,10 +86,12 @@ final class ChromecastService: NSObject, ObservableObject {
 
         let loadOptions = GCKMediaLoadOptions()
         loadOptions.autoplay = true
+        loadOptions.playPosition = seconds
 
         print("[Cast] Calling loadMedia with contentType: \(track.format.mimeType) streamType: buffered")
         client.loadMedia(builder.build(), with: loadOptions)
         castDurationSeconds = track.durationSeconds
+        castPositionSeconds = seconds
         startPositionTimer()
         print("[Cast] loadMedia dispatched")
         return true
@@ -201,15 +205,20 @@ extension ChromecastService: GCKSessionManagerListener {
         Task { @MainActor in self.castDeviceVolume = volume }
     }
 
+    /// The last moment the speaker still listens.
+    nonisolated func sessionManager(
+        _ sessionManager: GCKSessionManager,
+        willEnd session: GCKCastSession
+    ) {
+        session.remoteMediaClient?.stop()
+    }
+
     nonisolated func sessionManager(
         _ sessionManager: GCKSessionManager,
         didEnd session: GCKCastSession,
         withError error: Error?
     ) {
         print("[Cast] didEnd session. error: \(error?.localizedDescription ?? "none")")
-        // Best-effort: stop media on the receiver in case it was disconnected
-        // without a STOP_APP (e.g. user tapped \"Disconnect\" not \"Stop Casting\").
-        session.remoteMediaClient?.stop()
         // Capture the last known position BEFORE publishing isCasting = false.
         // PlaybackService's Combine subscriber fires asynchronously (next RunLoop
         // turn), so castPositionSeconds must already hold the right value by then.

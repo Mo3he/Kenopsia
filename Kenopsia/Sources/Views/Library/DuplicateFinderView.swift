@@ -181,12 +181,13 @@ struct DuplicateFinderView: View {
     // MARK: - Actions
 
     private func remove(track: Track, from group: DuplicateGroup) {
-        library.delete(trackID: track.id)
+        guard let idx = groups.firstIndex(where: { $0.id == group.id }) else { return }
+        let remaining = groups[idx].tracks.filter { $0.id != track.id }
+        guard let keeper = remaining.first else { return }
+        library.removeCopies(keepers: [track.id: keeper.id])
         removedCount += 1
         // Re-derive the group in place rather than rescanning the whole library,
         // so the list doesn't jump while the user is working through it.
-        guard let idx = groups.firstIndex(where: { $0.id == group.id }) else { return }
-        let remaining = groups[idx].tracks.filter { $0.id != track.id }
         if remaining.count > 1 {
             groups[idx] = DuplicateGroup(id: group.id, tracks: remaining)
         } else {
@@ -195,26 +196,25 @@ struct DuplicateFinderView: View {
     }
 
     private func cleanUpAll() {
-        let doomed = groups.flatMap(\.redundantCopies)
-        for track in doomed {
-            library.delete(trackID: track.id)
+        var keepers: [UUID: UUID] = [:]
+        for group in groups {
+            guard let keeper = group.suggestedKeeper else { continue }
+            for copy in group.redundantCopies { keepers[copy.id] = keeper.id }
         }
-        removedCount += doomed.count
+        library.removeCopies(keepers: keepers)
+        removedCount += keepers.count
         groups = []
     }
 
     // MARK: - Scan
 
     private func scan() async {
-        await MainActor.run { isScanning = true }
-        let tracks = await MainActor.run { Array(library.tracks) }
-        // Matching is pure string and number work — no artwork decoding — so a
-        // 6000-track library stays cheap. Kept off the main actor regardless so
-        // the scan never blocks the UI.
-        let found = DuplicateFinder.duplicateGroups(in: tracks)
-        await MainActor.run {
-            groups = found
-            isScanning = false
-        }
+        isScanning = true
+        let tracks = library.allTracks
+        // Takes seconds for thousands of songs, so not where the screen is drawn.
+        groups = await Task.detached(priority: .userInitiated) {
+            DuplicateFinder.duplicateGroups(in: tracks)
+        }.value
+        isScanning = false
     }
 }

@@ -557,3 +557,66 @@ final class AlbumTests: XCTestCase {
         [mine + "al-2", other + "al-1"].forEach(cache.remove(forKey:))
     }
 }
+
+// MARK: - Copies of songs
+@MainActor
+final class RemoveCopiesTests: XCTestCase {
+    private let source = MusicSourceID()
+
+    private func song(_ n: Int, _ artist: String = "Ann") -> Track {
+        Track(title: "Song \(n / 2)", artist: artist, albumArtist: artist, album: "A", source: source,
+              uri: .localFile(path: "/copy/\(n).mp3"), format: .mp3, durationSeconds: 200)
+    }
+
+    func testKeeperTakesTheCopysPlace() throws {
+        let store = emptyStore()
+        var keeper = song(0), copy = song(1), other = song(2)
+        copy.isFavourited = true; copy.playCount = 3; keeper.playCount = 1; other.playCount = 9
+        store.merge(tracks: [keeper, copy, other], from: source)
+        var playlist = Playlist(name: "P")
+        playlist.trackIDs = [other.id, copy.id, keeper.id]
+        store.save(playlist: playlist)
+        store.removeCopies(keepers: [copy.id: keeper.id])
+        XCTAssertEqual(store.tracks.count, 2)
+        XCTAssertEqual(store.tracks[keeper.id]?.isFavourited, true)
+        XCTAssertEqual(store.tracks[keeper.id]?.playCount, 4)
+        XCTAssertEqual(store.playlists[playlist.id]?.trackIDs, [other.id, keeper.id])
+        XCTAssertEqual(store.albums.values.first?.trackIDs.count, 2)
+    }
+
+    func testThousandsGoAtOnce() {
+        let store = emptyStore()
+        store.merge(tracks: (0..<6000).map { song($0, "Artist \($0 / 20)") }, from: source)
+        var start = Date()
+        let groups = DuplicateFinder.duplicateGroups(in: Array(store.tracks.values))
+        print("TIMING find", Date().timeIntervalSince(start))
+        XCTAssertEqual(groups.count, 3000)
+        var keepers: [UUID: UUID] = [:]
+        for group in groups { for copy in group.redundantCopies { keepers[copy.id] = group.tracks[0].id } }
+        start = Date()
+        store.removeCopies(keepers: keepers)
+        print("TIMING remove", Date().timeIntervalSince(start))
+        XCTAssertEqual(store.tracks.count, 3000)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+        start = Date()
+        store.delete(trackID: groups[0].tracks[0].id)
+        print("TIMING one", Date().timeIntervalSince(start))
+    }
+}
+
+// MARK: - Artist pictures
+final class ArtistPhotoTests: XCTestCase {
+    func testOnlyTheSameArtistWithAPicture() throws {
+        let result = try JSONDecoder().decode(DeezerArtistResult.self, from: Data("""
+        {"data":[{"name":"Air Supply","picture_xl":"https://x.net/images/artist/1/a.jpg"},
+                 {"name":"AIR","picture_xl":"https://x.net/images/artist//a.jpg"},
+                 {"name":"Air","picture_xl":"https://x.net/images/artist/2/a.jpg"},
+                 {"name":"Maxïmo Park","picture_xl":"https://x.net/images/artist/3/a.jpg"}]}
+        """.utf8))
+        XCTAssertEqual(result.photo(of: "Air")?.absoluteString, "https://x.net/images/artist/2/a.jpg")
+        XCTAssertEqual(result.photo(of: "MAXIMO PARK")?.absoluteString, "https://x.net/images/artist/3/a.jpg")
+        XCTAssertNil(result.photo(of: "Airbourne"))
+        XCTAssertFalse(AlbumMatch.isRealArtist("Various Artists"))
+        XCTAssertThrowsError(try JSONDecoder().decode(DeezerArtistResult.self, from: Data(#"{"error":{"code":4}}"#.utf8)))
+    }
+}

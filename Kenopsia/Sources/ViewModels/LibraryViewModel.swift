@@ -134,6 +134,10 @@ final class LibraryViewModel: ObservableObject {
     // MARK: - Editing
     func update(track: Track) { store.update(track: track) }
     func delete(trackID: UUID) { store.delete(trackID: trackID) }
+    func removeCopies(keepers: [UUID: UUID]) { store.removeCopies(keepers: keepers) }
+
+    /// Every song, whatever is being searched for or filtered in the library.
+    var allTracks: [Track] { Array(store.tracks.values) }
 
     /// Stamps the canonical artwork cache key onto every track in the given album
     /// so that library rows and the Artwork Fixer both see the artwork immediately.
