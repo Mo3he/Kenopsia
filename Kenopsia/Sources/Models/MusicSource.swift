@@ -119,6 +119,8 @@ struct SubsonicSourceConfig: Codable, Equatable {
     /// Accept self-signed / untrusted TLS certificates from this server.
     /// Intended for home Navidrome/Subsonic installs on local networks.
     var allowsSelfSignedCertificate: Bool = false
+    /// Keep favourites and playlists the same as on the server. Nil means yes.
+    var syncsWithServer: Bool?
 }
 
 struct WebRadioSourceConfig: Codable, Equatable {

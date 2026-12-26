@@ -17,6 +17,12 @@ struct Playlist: Identifiable, Codable {
     var ruleOperator: SmartPlaylistOperator   // match ALL or ANY rules
     var limit: SmartPlaylistLimit?
 
+    /// Set when the playlist is also on a music server and kept the same there.
+    var server: ServerPlaylistLink?
+
+    /// Someone else's playlist on the server: it can be played but not changed.
+    var isReadOnly: Bool { server?.isReadOnly == true }
+
     init(id: UUID = UUID(), name: String, kind: PlaylistKind = .manual) {
         self.id = id
         self.name = name
@@ -28,6 +34,20 @@ struct Playlist: Identifiable, Codable {
         self.ruleOperator = .all
         self.limit = nil
     }
+}
+
+// MARK: - ServerPlaylistLink
+/// Where a playlist lives on a server, and what both sides had when they last matched.
+struct ServerPlaylistLink: Codable, Equatable {
+    var sourceID: UUID
+    /// Empty until the server has it.
+    var playlistID: String
+    var name: String
+    var songIDs: [String]
+    var changed: String?
+    /// Songs on the server that aren't in the library, so the playlist is shorter here.
+    var missing = 0
+    var isReadOnly = false
 }
 
 enum PlaylistKind: String, Codable {

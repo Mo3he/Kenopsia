@@ -878,9 +878,9 @@ struct TrackListView: View {
                                         Button { player.enqueueLast(track) } label: {
                                             Label("Add to Queue", systemImage: "text.append")
                                         }
-                                        if !library.playlists.isEmpty {
+                                        if !library.editablePlaylists.isEmpty {
                                             Menu("Add to Playlist") {
-                                                ForEach(library.playlists.filter { $0.kind == .manual }) { playlist in
+                                                ForEach(library.editablePlaylists) { playlist in
                                                     Button(playlist.name) {
                                                         library.addTrack(track.id, to: playlist.id)
                                                     }
@@ -974,7 +974,7 @@ struct TrackListView: View {
 
     private var selectionActionBar: some View {
         HStack(spacing: 10) {
-            let manualPlaylists = library.playlists.filter { $0.kind == .manual }
+            let manualPlaylists = library.editablePlaylists
             Menu {
                 if manualPlaylists.isEmpty {
                     Text("No manual playlists yet")
@@ -1141,6 +1141,7 @@ struct PlaylistListView: View {
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
     @State private var isCreating = false
+    @State private var deleting: Playlist?
 
     var body: some View {
         List {
@@ -1181,7 +1182,12 @@ struct PlaylistListView: View {
                             Text(playlist.name)
                                 .font(.subheadline.bold())
                                 .foregroundStyle(.primary)
-                            Text(playlist.kind == .smart ? "SMART" : "\(playlist.trackIDs.count) TRACKS")
+                            HStack(spacing: 5) {
+                                Text(playlist.kind == .smart ? "SMART" : "\(playlist.trackIDs.count) TRACKS")
+                                if playlist.server != nil {
+                                    Image(systemName: "server.rack").accessibilityLabel("On your server")
+                                }
+                            }
                                 .font(.system(.caption2, weight: .medium))
                                 .tracking(0.8)
                                 .foregroundStyle(.primary.opacity(0.6))
@@ -1193,12 +1199,31 @@ struct PlaylistListView: View {
                 .listRowSeparatorTint(Color.primary.opacity(0.06))
             }
             .onDelete { offsets in
-                offsets.forEach { library.delete(playlistID: library.playlists[$0].id) }
+                let chosen = offsets.map { library.playlists[$0] }
+                // On the server it is gone for good, and for other apps too, so ask first.
+                if let playlist = chosen.first(where: { $0.server != nil }) {
+                    deleting = playlist
+                } else {
+                    chosen.forEach { library.delete(playlistID: $0.id) }
+                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, player.state.status != .stopped ? MiniPlayerView.clearance : 0, for: .scrollContent)
+        .confirmationDialog(
+            deleting.map { $0.isReadOnly ? "Remove \u{201C}\($0.name)\u{201D} from Kenopsia?" : "Delete \u{201C}\($0.name)\u{201D}?" } ?? "",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible, presenting: deleting
+        ) { playlist in
+            Button(playlist.isReadOnly ? "Remove" : "Delete Here and on Server", role: .destructive) {
+                library.delete(playlistID: playlist.id)
+            }
+        } message: { playlist in
+            Text(playlist.isReadOnly
+                 ? "It stays on your server. The songs stay in your library."
+                 : "This can't be undone. The songs stay in your library.")
+        }
         .sheet(isPresented: $isCreating) {
             SmartPlaylistEditorView()
                 .environmentObject(library)
@@ -1246,9 +1271,9 @@ struct AlbumDetailView: View {
                                 Button { player.enqueueLast(track) } label: {
                                     Label("Add to Queue", systemImage: "text.append")
                                 }
-                                if !library.playlists.isEmpty {
+                                if !library.editablePlaylists.isEmpty {
                                     Menu("Add to Playlist") {
-                                        ForEach(library.playlists.filter { $0.kind == .manual }) { playlist in
+                                        ForEach(library.editablePlaylists) { playlist in
                                             Button(playlist.name) {
                                                 library.addTrack(track.id, to: playlist.id)
                                             }
@@ -1595,9 +1620,15 @@ struct ArtistDetailView: View {
 // MARK: - PlaylistDetailView
 struct PlaylistDetailView: View {
     @Environment(\.kAccentFill) private var accentFill
-    let playlist: Playlist
+    private let opened: Playlist
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
+    @EnvironmentObject var sources: SourceViewModel
+
+    init(playlist: Playlist) { opened = playlist }
+
+    /// The playlist as it is now: songs may have been removed since the screen opened.
+    private var playlist: Playlist { library.playlists.first { $0.id == opened.id } ?? opened }
     @Environment(\.kAccent) var accent
     @State private var isEditing = false
 
@@ -1628,7 +1659,7 @@ struct PlaylistDetailView: View {
                                 Button { player.enqueueLast(track) } label: {
                                     Label("Add to Queue", systemImage: "text.append")
                                 }
-                                if playlist.kind == .manual {
+                                if playlist.kind == .manual, !playlist.isReadOnly {
                                     Divider()
                                     Button(role: .destructive) {
                                         library.removeTrack(track.id, from: playlist.id)
@@ -1653,9 +1684,25 @@ struct PlaylistDetailView: View {
                     .foregroundStyle(.primary)
             }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { isEditing = true } label: {
-                    Image(systemName: "pencil")
-                        .foregroundStyle(.primary)
+                HStack {
+                    let servers = playlist.kind == .manual && playlist.server == nil ? sources.servers(for: tracks) : []
+                    if !servers.isEmpty {
+                        Menu {
+                            ForEach(servers) { server in
+                                Button("Save to \(server.displayName)", systemImage: "server.rack") {
+                                    sources.upload(playlist, to: server)
+                                }
+                            }
+                        } label: { Image(systemName: "square.and.arrow.up").foregroundStyle(.primary) }
+                        .accessibilityLabel("Save to Server")
+                    }
+                    if !playlist.isReadOnly {
+                        Button { isEditing = true } label: {
+                            Image(systemName: "pencil")
+                                .foregroundStyle(.primary)
+                        }
+                        .accessibilityLabel("Edit Playlist")
+                    }
                 }
             }
         }

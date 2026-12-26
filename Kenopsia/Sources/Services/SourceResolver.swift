@@ -100,6 +100,8 @@ enum SourceError: Error, Equatable {
     case noCloudFolder
     /// On mobile data, and the user only wants downloads on Wi-Fi.
     case wifiOnly
+    /// The server doesn't let this user change something.
+    case notAllowed
     /// Sentinel: Apple Music tracks have no local URL; PlaybackService handles them via ApplicationMusicPlayer.
     case appleMusicTrack
 }
@@ -124,6 +126,8 @@ extension SourceError: LocalizedError {
             "The file couldn't be downloaded. Check your connection and that iCloud Drive is on."
         case .noCloudFolder:
             "Choose your music folder in iCloud Drive first."
+        case .notAllowed:
+            "The server doesn't allow this user to change that."
         case .wifiOnly:
             "You're on mobile data, and Kenopsia is set to download on Wi-Fi only. You can change this in Settings."
         case .appleMusicTrack:
@@ -227,6 +231,19 @@ actor SubsonicSourceAdapter: MusicSourceAdapter {
             URLQueryItem(name: "maxBitRate",   value: "\(maxBitrate ?? 0)"),    // 0 = original quality
             URLQueryItem(name: "format",       value: maxBitrate == nil ? "raw" : "mp3")
         ]
+        guard let url = comps.url else { throw SourceError.networkUnavailable }
+        return url
+    }
+
+    var username: String { config.username }
+
+    /// Address of an API call, for ServerSync.
+    func apiURL(_ call: String, _ items: [URLQueryItem]) throws -> URL {
+        let (salt, token) = try makeAuthTokens()
+        var comps = subsonicComponents(restPath: "/rest/\(call).view")
+        comps.queryItems = authQueryItems(salt: salt, token: token) + items
+        // URLComponents leaves "+" alone, and servers read it as a space.
+        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = comps.url else { throw SourceError.networkUnavailable }
         return url
     }

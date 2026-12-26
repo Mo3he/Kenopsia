@@ -103,6 +103,13 @@ final class BackblazeTests: XCTestCase {
 }
 
 final class RemoteFileFetcherTests: XCTestCase {
+    func testSmallerFilesAreSavedAsMP3() {
+        let url = URL(string: "https://nas.test/rest/stream.view?id=1&maxBitRate=192&format=mp3")!
+        XCTAssertEqual(RemoteFileFetcher.fileExtension(for: url, format: .flac), "mp3")
+        let raw = URL(string: "https://nas.test/rest/stream.view?id=1&maxBitRate=0&format=raw")!
+        XCTAssertEqual(RemoteFileFetcher.fileExtension(for: raw, format: .flac), "flac")
+    }
+
     private let destination = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-test.mp3")
     override func tearDown() { try? FileManager.default.removeItem(at: destination) }
 
@@ -351,7 +358,7 @@ final class NextSongFetchTests: XCTestCase {
 
     private func start(songs: Int, seconds: Int = 4, crossfade: Double) {
         UserDefaults.standard.set(crossfade, forKey: "crossfadeDuration")
-        let audio = Self.wav(seconds: seconds)
+        let audio = TestAudio.wav(seconds: seconds)
         let delays = delays
         StubProtocol.handler = { request, _ in
             guard let url = request.url, url.host == "nas.test" else { return (404, "text/plain", Data()) }
@@ -435,15 +442,44 @@ final class NextSongFetchTests: XCTestCase {
         XCTAssertFalse(engine.stagingIsReady)
     }
 
-    /// A quiet 220 Hz tone as a 16-bit mono WAV file.
-    private static func wav(seconds: Int, rate: Int = 44_100) -> Data {
-        var data = Data()
-        func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        let bytes = seconds * rate * 2
-        data.append(Data("RIFF".utf8)); add(UInt32(36 + bytes)); data.append(Data("WAVEfmt ".utf8))
-        add(UInt32(16)); add(UInt16(1)); add(UInt16(1)); add(UInt32(rate)); add(UInt32(rate * 2)); add(UInt16(2)); add(UInt16(16))
-        data.append(Data("data".utf8)); add(UInt32(bytes))
-        for i in 0..<(seconds * rate) { add(Int16(sin(Double(i) * 2 * .pi * 220 / Double(rate)) * 3000)) }
-        return data
+    func testSleepTimerAtEndOfSong() async throws {
+        start(songs: 2, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing }
+        try await wait("next song ready") { engine.stagingIsReady }
+        service.setSleepTimer(.endOfSong)
+        XCTAssertFalse(engine.stagingIsReady)
+        try await wait("paused") { service.state.status == .paused }
+        XCTAssertEqual(service.state.currentTrackID, tracks[1].id)
+        XCTAssertNil(service.sleepTimer)
+        service.togglePlayPause()
+        try await wait("plays on") { service.state.status == .playing && service.state.positionSeconds > 0.3 }
+        XCTAssertEqual(service.queue.currentIndex, 1)
+    }
+
+    func testSleepTimerFadesAndPauses() async throws {
+        start(songs: 1, seconds: 12, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing }
+        service.setSleepTimer(.at(.now.addingTimeInterval(0.5)))
+        try await wait("paused", seconds: 9) { service.state.status == .paused }
+        XCTAssertEqual(engine.volume, service.state.volume)
+        XCTAssertNil(service.sleepTimer)
+    }
+
+    func testCarriesOnAfterRestart() async throws {
+        start(songs: 3, seconds: 12, crossfade: 0)
+        try await wait("first song") { service.state.status == .playing }
+        service.skipTo(index: 1)
+        try await wait("second song") { service.state.currentTrackID == tracks[1].id }
+        service.seek(to: 6)
+        service.pause()
+        try await Task.sleep(for: .seconds(1))   // the queue and position are saved shortly after
+
+        let restarted = PlaybackService(sourceResolver: SourceResolver())
+        XCTAssertEqual(restarted.state.status, .paused)
+        XCTAssertEqual(restarted.state.nowPlayingTitle, "Song 1")
+        XCTAssertEqual(restarted.state.positionSeconds, 6, accuracy: 0.5)
+        restarted.togglePlayPause()
+        try await wait("plays on from there") { restarted.state.status == .playing && restarted.state.positionSeconds > 6.3 }
+        restarted.stop()
     }
 }

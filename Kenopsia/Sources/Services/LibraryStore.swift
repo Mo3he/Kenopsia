@@ -17,6 +17,12 @@ final class LibraryStore: ObservableObject {
     private let decoder = JSONDecoder()
     private let storageURL: URL
 
+    /// A library in a file of its own, for tests.
+    init(storageURL: URL) {
+        self.storageURL = storageURL
+        load()
+    }
+
     private init() {
         let container = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: "group.net.mohome.kenopsia")
@@ -124,6 +130,7 @@ final class LibraryStore: ObservableObject {
 
     func removeTracks(from sourceID: MusicSourceID) {
         tracks = tracks.filter { $0.value.source != sourceID }
+        playlists = playlists.filter { $0.value.server?.sourceID != sourceID.rawValue }
         rebuildDerivedCollections()
         save()
         NotificationCenter.default.post(name: .libraryDidChange, object: nil)
@@ -144,14 +151,27 @@ final class LibraryStore: ObservableObject {
         return removed
     }
 
-    func save(playlist: Playlist) {
+    /// `fromServer` marks what ServerSync brings in, which needn't be sent back.
+    func save(playlist: Playlist, fromServer: Bool = false) {
         playlists[playlist.id] = playlist
         save()
+        if !fromServer { NotificationCenter.default.post(name: .playlistDidChange, object: playlist) }
     }
 
-    func delete(playlistID: UUID) {
-        playlists.removeValue(forKey: playlistID)
+    func delete(playlistID: UUID, fromServer: Bool = false) {
+        guard let playlist = playlists.removeValue(forKey: playlistID) else { return }
         save()
+        guard !fromServer else { return }
+        if let link = playlist.server { ServerSync.rememberDeleted(link) }
+        NotificationCenter.default.post(name: .playlistDidChange, object: playlist)
+    }
+
+    /// Hearts changed on a server.
+    func setFavourite(_ on: Bool, for ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        for id in ids { tracks[id]?.isFavourited = on }
+        save()
+        PlaybackService.shared.refreshFavourites()
     }
 
     // MARK: - Derived collections

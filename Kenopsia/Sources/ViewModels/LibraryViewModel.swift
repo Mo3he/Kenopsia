@@ -68,6 +68,9 @@ final class LibraryViewModel: ObservableObject {
 
     var playlists: [Playlist] { Array(store.playlists.values).sorted { $0.name < $1.name } }
 
+    /// Playlists songs can be added to.
+    var editablePlaylists: [Playlist] { playlists.filter { $0.kind == .manual && !$0.isReadOnly } }
+
     /// Source IDs that have at least one track in the library.
     var populatedSourceIDs: Set<MusicSourceID> {
         Set(store.tracks.values.map { $0.source })

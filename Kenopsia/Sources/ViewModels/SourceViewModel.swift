@@ -34,6 +34,62 @@ final class SourceViewModel: ObservableObject {
     init(resolver: SourceResolver = .shared) {
         self.resolver = resolver
         load()
+        let center = NotificationCenter.default
+        center.publisher(for: .favouriteDidChange)
+            .compactMap { ($0.object as? Track)?.source }
+            .merge(with: center.publisher(for: .playlistDidChange)
+                .compactMap { ($0.object as? Playlist)?.server.map { MusicSourceID($0.sourceID) } })
+            .receive(on: RunLoop.main)
+            .sink { [weak self] id in self?.syncServer(id, after: 2) }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Favourites and playlists on servers
+    private var cancellables = Set<AnyCancellable>()
+    private var syncTasks: [MusicSourceID: Task<Void, Never>] = [:]
+    private var waitingSyncs: [MusicSourceID: Task<Void, Never>] = [:]
+    private var lastSync: [MusicSourceID: Date] = [:]
+
+    /// Brings favourites and playlists in line with a server, one round at a time.
+    /// Several changes close together go in one round.
+    func syncServer(_ sourceID: MusicSourceID, after seconds: Double = 0) {
+        guard let source = sources.first(where: { $0.id == sourceID }), source.isEnabled,
+              case .subsonic(let cfg) = source.config, cfg.syncsWithServer != false else { return }
+        waitingSyncs[sourceID]?.cancel()
+        waitingSyncs[sourceID] = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            let previous = syncTasks[sourceID]
+            syncTasks[sourceID] = Task {
+                await previous?.value
+                await registrationTasks[sourceID]?.value
+                guard let adapter = await resolver.adapter(for: sourceID) as? SubsonicSourceAdapter,
+                      sources.contains(where: { $0.id == sourceID }) else { return }
+                do {
+                    try await ServerSync().sync(sourceID: sourceID, server: adapter)
+                    lastSync[sourceID] = .now
+                } catch {
+                    // Nothing is lost: the next round sees the same differences.
+                    PLog.service.warning("server sync: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
+    }
+
+    /// Servers that can hold a playlist made of these songs.
+    func servers(for tracks: [Track]) -> [MusicSource] {
+        let ids = Set(tracks.map(\.source))
+        return sources.filter {
+            guard case .subsonic(let cfg) = $0.config else { return false }
+            return $0.isEnabled && cfg.syncsWithServer != false && ids.contains($0.id)
+        }
+    }
+
+    /// Puts a playlist on a server and keeps the two the same from then on.
+    func upload(_ playlist: Playlist, to source: MusicSource) {
+        var playlist = playlist
+        playlist.server = ServerPlaylistLink(sourceID: source.id.rawValue, playlistID: "", name: playlist.name, songIDs: [])
+        LibraryStore.shared.save(playlist: playlist)
     }
 
     // MARK: - CRUD
@@ -107,6 +163,7 @@ final class SourceViewModel: ObservableObject {
         }
         sources.removeAll { $0.id == sourceID }
         ScanIndex.delete(for: sourceID)
+        ServerSync.forget(sourceID)
         LibraryStore.shared.removeTracks(from: sourceID)
         save()
     }
@@ -182,6 +239,7 @@ final class SourceViewModel: ObservableObject {
                     try Task.checkCancellation()
                     LibraryStore.shared.merge(tracks: tracks, from: source.id)
                     self.safelyPrune(sourceID: source.id, fetched: tracks)
+                    self.syncServer(source.id)
 
                 case .nas(let cfg):
                     switch cfg.protocol_ {
@@ -304,6 +362,7 @@ final class SourceViewModel: ObservableObject {
             if case .local(let cfg) = source.config, cfg.bookmarkData != nil, cfg.watchForChanges {
                 scan(source: source)
             }
+            if Date.now.timeIntervalSince(lastSync[source.id] ?? .distantPast) > 600 { syncServer(source.id) }
         }
     }
 

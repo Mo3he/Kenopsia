@@ -423,6 +423,15 @@ final class PlaybackService: ObservableObject {
         }
     }
 
+    /// Takes over hearts that were changed elsewhere.
+    func refreshFavourites() {
+        for i in queue.tracks.indices {
+            if let on = LibraryStore.shared.tracks[queue.tracks[i].id]?.isFavourited, on != queue.tracks[i].isFavourited {
+                queue.tracks[i].isFavourited = on
+            }
+        }
+    }
+
     func skipTo(index: Int) {
         guard queue.tracks.indices.contains(index) else { return }
         queue.currentIndex = index

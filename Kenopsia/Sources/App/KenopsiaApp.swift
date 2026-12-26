@@ -52,6 +52,8 @@ struct KenopsiaApp: App {
                 )) {} message: { Text(openMessage?.text ?? "") }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { sources.checkForChanges() }
+                    // Siri only recognises playlist names it has been told about.
+                    if phase == .background { KenopsiaShortcuts.updateAppShortcutParameters() }
                 }
                 .task { await activateDemoModeIfNeeded() }
         }

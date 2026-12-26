@@ -7,7 +7,7 @@ protocol ServerLibrary: Sendable {
     func setStarred(_ on: Bool, songs: [String]) async throws
     func playlists() async throws -> [ServerPlaylist]
     func songs(inPlaylist id: String) async throws -> [String]
-    /// Returns the new playlist's ID.
+    /// Returns the new playlist's ID. For up to `createLimit` songs; add the rest with an edit.
     func createPlaylist(name: String, songs: [String]) async throws -> String
     /// `removing` are places in the server's current list.
     func editPlaylist(id: String, name: String?, removing: [Int], adding: [String]) async throws
@@ -32,6 +32,7 @@ struct ServerPlaylist: Equatable {
 struct ServerSync {
     var store: LibraryStore = .shared
     var defaults: UserDefaults = .standard
+    nonisolated static let createLimit = 50
 
     func sync(sourceID: MusicSourceID, server: any ServerLibrary) async throws {
         guard !songIDs(of: sourceID).isEmpty else { return }
@@ -66,20 +67,24 @@ struct ServerSync {
         let deleted = Self.deletedPlaylists(sourceID, in: defaults)
         let remotes = try await server.playlists().filter { !deleted.contains($0.id) }
 
-        // Playlists the user asked to put on the server.
+        // Playlists the user asked to put on the server. Linked as soon as they exist, so a
+        // lost connection halfway can't make a second one.
+        var created = Set<String>()
         for playlist in linked(to: sourceID) where playlist.server?.playlistID.isEmpty == true {
-            let songs = serverSongs(of: playlist, sourceID)
+            let songs = Array(serverSongs(of: playlist, sourceID).prefix(Self.createLimit))
             let id = try await server.createPlaylist(name: playlist.name, songs: songs)
             guard var now = store.playlists[playlist.id] else { continue }
             now.server = ServerPlaylistLink(sourceID: sourceID.rawValue, playlistID: id, name: playlist.name, songIDs: songs)
             store.save(playlist: now, fromServer: true)
+            created.insert(id)
+            try await sync(ServerPlaylist(id: id, name: playlist.name), sourceID, server)
         }
 
         // Playlists deleted on the server. Songs from elsewhere in them are only here, so
         // those playlists stay.
         let present = Set(remotes.map(\.id))
         for var playlist in linked(to: sourceID) {
-            guard let link = playlist.server, !link.playlistID.isEmpty, !link.isNew, !present.contains(link.playlistID) else { continue }
+            guard let link = playlist.server, !link.playlistID.isEmpty, !created.contains(link.playlistID), !present.contains(link.playlistID) else { continue }
             if playlist.trackIDs.contains(where: { store.tracks[$0].map { $0.source != sourceID } ?? false }) {
                 playlist.server = nil
                 store.save(playlist: playlist, fromServer: true)
@@ -275,15 +280,12 @@ extension SubsonicSourceAdapter: ServerLibrary {
     }
 
     func createPlaylist(name: String, songs: [String]) async throws -> String {
-        // Addresses can only be so long, so big playlists go in parts.
-        let first = songs.prefix(50)
         let reply = try await ask("createPlaylist", [URLQueryItem(name: "name", value: name)]
-            + first.map { URLQueryItem(name: "songId", value: $0) })
+            + songs.map { URLQueryItem(name: "songId", value: $0) })
         var id = reply.playlist?.id
         // Older servers don't say what they made.
         if id == nil { id = try await ask("getPlaylists").playlists?.playlist?.last { $0.name == name }?.id }
         guard let id else { throw SourceError.serverError(status: 0) }
-        try await editPlaylist(id: id, name: nil, removing: [], adding: Array(songs.dropFirst(50)))
         return id
     }
 
@@ -294,6 +296,7 @@ extension SubsonicSourceAdapter: ServerLibrary {
         for part in removing.sorted(by: >).parts(of: 100) {
             _ = try await ask("updatePlaylist", [playlist] + part.map { URLQueryItem(name: "songIndexToRemove", value: "\($0)") })
         }
+        // Addresses can only be so long, so big changes go in parts.
         for part in adding.parts(of: 50) {
             _ = try await ask("updatePlaylist", [playlist] + part.map { URLQueryItem(name: "songIdToAdd", value: $0) })
         }

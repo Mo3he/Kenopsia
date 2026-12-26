@@ -37,11 +37,14 @@ struct SmartPlaylistEditorView: View {
                 // MARK: Name + Kind
                 Section {
                     TextField("Playlist Name", text: $name)
-                    Picker("Type", selection: $kind) {
-                        Text("Manual").tag(PlaylistKind.manual)
-                        Text("Smart").tag(PlaylistKind.smart)
+                    // A playlist on a server is a plain list of songs.
+                    if existing?.server == nil {
+                        Picker("Type", selection: $kind) {
+                            Text("Manual").tag(PlaylistKind.manual)
+                            Text("Smart").tag(PlaylistKind.smart)
+                        }
+                        .pickerStyle(.segmented)
                     }
-                    .pickerStyle(.segmented)
                 }
 
                 // MARK: Smart rules

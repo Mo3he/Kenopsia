@@ -250,6 +250,18 @@ struct SourceDetailView: View {
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 SecureField("Password", text: subsonicPasswordBinding)
             }
+            Section {
+                Toggle("Sync Favourites and Playlists", isOn: Binding(
+                    get: { guard case .subsonic(let c) = source.config else { return false }; return c.syncsWithServer != false },
+                    set: { v in
+                        guard case .subsonic(var c) = source.config else { return }
+                        c.syncsWithServer = v
+                        source.config = .subsonic(c)
+                    }
+                ))
+            } footer: {
+                Text("Hearts and playlists stay the same in Kenopsia and on your server. Changes in either place show up in the other.")
+            }
             Section("Security") {
                 Toggle(isOn: Binding(
                     get: { guard case .subsonic(let c) = source.config else { return false }; return c.allowsSelfSignedCertificate },
