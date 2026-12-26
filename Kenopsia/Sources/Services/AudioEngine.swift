@@ -328,7 +328,8 @@ final class AudioEngine {
 
     /// Seek the active player to a new position within a file.
     /// Uses the generation counter so the old callback is discarded.
-    func seekActivePlayer(to seconds: Double, in file: AVAudioFile) {
+    /// With `startPlaying: false` the audio is lined up but stays silent until play().
+    func seekActivePlayer(to seconds: Double, in file: AVAudioFile, startPlaying: Bool = true) {
         let sampleRate = file.processingFormat.sampleRate
         let startSample = AVAudioFramePosition(seconds * sampleRate)
         let remaining = file.length - startSample
@@ -346,7 +347,17 @@ final class AudioEngine {
             guard let self, self.currentGenLocked(for: player) == gen else { return }
             self.handlePlaybackCompletion()
         }
-        player.play()
+        if startPlaying { player.play() }
+    }
+
+    /// Drops whatever is waiting on the staging player. Don't call during a crossfade:
+    /// the staging player is then the one still fading out.
+    func clearStaging() {
+        lock.lock()
+        stagingIsReady = false
+        lock.unlock()
+        nextGen(for: stagingPlayer)
+        stagingPlayer.stop()
     }
 
     // MARK: - EQ

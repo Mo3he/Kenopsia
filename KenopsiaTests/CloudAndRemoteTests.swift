@@ -1,0 +1,290 @@
+import XCTest
+@testable import Kenopsia
+
+// MARK: - Stand-in server
+/// Answers URLSession requests from a closure, so no real server is contacted.
+private final class StubProtocol: URLProtocol {
+    static var handler: ((URLRequest, Data) -> (status: Int, mime: String, body: Data))?
+    static var requests: [(request: URLRequest, body: Data)] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open(); defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while case let n = stream.read(&buffer, maxLength: buffer.count), n > 0 { body.append(contentsOf: buffer[..<n]) }
+        }
+        Self.requests.append((request, body))
+        let answer = Self.handler!(request, body)
+        let response = HTTPURLResponse(url: request.url!, statusCode: answer.status, httpVersion: nil,
+                                       headerFields: ["Content-Type": answer.mime])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: answer.body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    static func session() -> URLSession {
+        requests = []
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        return URLSession(configuration: config)
+    }
+}
+
+final class BackblazeTests: XCTestCase {
+    private func adapter(_ session: URLSession) -> CloudSourceAdapter {
+        var config = CloudSourceConfig(provider: .backblaze)
+        config.accountID = "key"
+        config.keychainKey = "k"
+        return CloudSourceAdapter(sourceID: MusicSourceID(), config: config, session: session, readKey: { _ in "app" })
+    }
+
+    /// Behaves like the real B2 API: listing buckets without the account ID is an error.
+    private func serveB2(bucketID: String? = nil) {
+        StubProtocol.handler = { request, body in
+            let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+            func reply(_ object: Any, _ status: Int = 200) -> (Int, String, Data) {
+                (status, "application/json", try! JSONSerialization.data(withJSONObject: object))
+            }
+            switch request.url!.lastPathComponent {
+            case "b2_authorize_account":
+                var storage: [String: Any] = ["apiUrl": "https://api.test", "downloadUrl": "https://dl.test"]
+                if let bucketID { storage["bucketId"] = bucketID }
+                return reply(["accountId": "acct", "authorizationToken": "tok", "apiInfo": ["storageApi": storage]])
+            case "b2_list_buckets":
+                guard json["accountId"] as? String == "acct",
+                      bucketID == nil || json["bucketId"] as? String == bucketID else { return reply(["code": "bad_request"], 400) }
+                return reply(["buckets": [["bucketId": "b1", "bucketName": "music"]]])
+            case "b2_list_file_names":
+                return reply(["files": [
+                    ["fileId": "1", "fileName": "Paper Kites/Night Bus/02 Rain & Neon #2.mp3", "contentLength": 10],
+                    ["fileId": "2", "fileName": "Paper Kites/Night Bus/cover.jpg", "contentLength": 10],
+                    ["fileId": "3", "fileName": "Paper Kites/Night Bus/._02 Rain.mp3", "contentLength": 10],
+                ]])
+            default: return reply([:], 404)
+            }
+        }
+    }
+
+    func testScanFindsSongs() async throws {
+        serveB2()
+        let tracks = try await adapter(StubProtocol.session()).fetchTracks()
+        XCTAssertEqual(tracks.map(\.title), ["Rain & Neon #2"])
+        XCTAssertEqual(tracks.first?.artist, "Paper Kites")
+        XCTAssertEqual(tracks.first?.album, "Night Bus")
+        XCTAssertEqual(tracks.first?.trackNumber, 2)
+    }
+
+    func testScanWorksWithKeyLimitedToOneBucket() async throws {
+        serveB2(bucketID: "b1")
+        let tracks = try await adapter(StubProtocol.session()).fetchTracks()
+        XCTAssertEqual(tracks.count, 1)
+    }
+
+    func testDownloadURLIsEncodedAndSigned() async throws {
+        serveB2()
+        let url = try await adapter(StubProtocol.session())
+            .downloadURL(for: "https://dl.test/file/music/A B/100% #1?.mp3")
+        let request = RemoteFileFetcher.request(for: url)
+        XCTAssertEqual(request.url?.absoluteString, "https://dl.test/file/music/A%20B/100%25%20%231%3F.mp3")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "tok")
+    }
+
+    func testRefusedKeyIsReported() async {
+        StubProtocol.handler = { _, _ in (401, "application/json", Data("{}".utf8)) }
+        do {
+            _ = try await adapter(StubProtocol.session()).fetchTracks()
+            XCTFail("expected an error")
+        } catch { XCTAssertEqual(error as? SourceError, .authenticationFailed) }
+    }
+}
+
+final class RemoteFileFetcherTests: XCTestCase {
+    private let destination = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-test.mp3")
+    override func tearDown() { try? FileManager.default.removeItem(at: destination) }
+
+    private func fetch(_ status: Int, _ mime: String, _ body: String) async -> SourceError? {
+        StubProtocol.handler = { _, _ in (status, mime, Data(body.utf8)) }
+        do {
+            try await RemoteFileFetcher.download(from: URL(string: "https://s.test/a.mp3")!,
+                                                 session: StubProtocol.session(), to: destination)
+            return nil
+        } catch { return error as? SourceError }
+    }
+
+    func testAudioIsKept() async throws {
+        let error = await fetch(200, "audio/mpeg", "sound")
+        XCTAssertNil(error)
+        XCTAssertEqual(try String(contentsOf: destination, encoding: .utf8), "sound")
+    }
+
+    func testErrorRepliesAreNeverSaved() async {
+        let cases: [(Int, String, String, SourceError)] = [
+            (404, "text/html", "<h1>no</h1>", .fileNotFound),
+            (403, "text/html", "no", .authenticationFailed),
+            (500, "text/html", "oops", .serverError(status: 500)),
+            (200, "application/json", #"{"subsonic-response":{"status":"failed","error":{"code":70}}}"#, .fileNotFound),
+            (200, "text/xml", #"<subsonic-response status="failed"><error code="40"/></subsonic-response>"#, .authenticationFailed),
+            (200, "text/html", "<h1>Log in</h1>", .notAudio),
+            (200, "audio/mpeg", "", .notAudio),
+        ]
+        for (status, mime, body, expected) in cases {
+            let error = await fetch(status, mime, body)
+            XCTAssertEqual(error, expected, "\(status) \(mime)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
+
+    func testExtensionIgnoresSubsonicEndpointName() {
+        let url = URL(string: "https://s.test/rest/stream.view?id=1")!
+        XCTAssertEqual(RemoteFileFetcher.fileExtension(for: url, format: .flac), "flac")
+        XCTAssertEqual(RemoteFileFetcher.fileExtension(for: URL(string: "https://s.test/a.m4a")!, format: .mp3), "m4a")
+    }
+}
+
+final class CloudFileTests: XCTestCase {
+    func testPlaceholderNames() {
+        let folder = URL(fileURLWithPath: "/m/Album")
+        func real(_ name: String) -> String? {
+            CloudFileDownloader.realFileURL(for: folder.appendingPathComponent(name))?.lastPathComponent
+        }
+        XCTAssertEqual(real("Song.mp3"), "Song.mp3")
+        XCTAssertEqual(real(".Song.mp3.icloud"), "Song.mp3")
+        XCTAssertNil(real("._Song.mp3"))
+        XCTAssertNil(real(".Trash"))
+    }
+
+    func testPathMetadata() {
+        let root = URL(fileURLWithPath: "/m")
+        let full = PathMetadata(url: URL(fileURLWithPath: "/m/Paper Kites/Night Bus/02 - Rain.mp3"), root: root)
+        XCTAssertEqual(full.title, "Rain")
+        XCTAssertEqual(full.artist, "Paper Kites")
+        XCTAssertEqual(full.album, "Night Bus")
+        XCTAssertEqual(full.trackNumber, 2)
+        // A song right in the chosen folder must not take the folders above it as artist.
+        let loose = PathMetadata(url: URL(fileURLWithPath: "/m/99 Balloons.mp3"), root: root)
+        XCTAssertEqual(loose.title, "99 Balloons")
+        XCTAssertEqual(loose.artist, "")
+        XCTAssertEqual(loose.album, "")
+    }
+
+    /// A scan lists songs that are still in iCloud, without downloading them.
+    @MainActor
+    func testScanListsSongsStillInTheCloud() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let album = root.appendingPathComponent("Paper Kites/Night Bus")
+        try FileManager.default.createDirectory(at: album, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("x".utf8).write(to: album.appendingPathComponent(".01 First Stop.mp3.icloud"))
+        try Data("x".utf8).write(to: album.appendingPathComponent("._01 First Stop.mp3"))
+
+        let source = MusicSource(kind: .cloud, displayName: "T", config: .local(LocalSourceConfig()))
+        defer { LibraryStore.shared.removeTracks(from: source.id) }
+        let tracks = await LibraryScanner(store: .shared).scan(source: source, urls: [root])
+        XCTAssertEqual(tracks.map(\.title), ["First Stop"])
+        XCTAssertEqual(tracks.first?.artist, "Paper Kites")
+    }
+
+    func testMissingFileIsReported() async {
+        do {
+            try await CloudFileDownloader.ensureLocal(URL(fileURLWithPath: "/nope/song.mp3"))
+            XCTFail("expected an error")
+        } catch { XCTAssertEqual(error as? SourceError, .fileNotFound) }
+    }
+
+    /// Rescanning a cloud folder must not undo what was learned by playing the song.
+    @MainActor
+    func testRescanKeepsRealTagsAndRating() {
+        let store = LibraryStore.shared
+        let source = MusicSourceID()
+        defer { store.removeTracks(from: source) }
+        let uri = TrackURI.cloudFile(provider: .backblaze, fileID: "https://dl.test/file/m/a.mp3")
+        let real = Track(title: "Real Title", source: source, uri: uri, format: .mp3, durationSeconds: 40,
+                         artworkCacheKey: "art", rating: 4)
+        store.merge(tracks: [real], from: source)
+        store.merge(tracks: [Track(title: "a", source: source, uri: uri, format: .mp3, durationSeconds: 0)], from: source)
+        XCTAssertEqual(store.tracks[real.id]?.title, "Real Title")
+        store.merge(tracks: [Track(title: "New", source: source, uri: uri, format: .mp3, durationSeconds: 41)], from: source)
+        XCTAssertEqual(store.tracks[real.id]?.title, "New")
+        XCTAssertEqual(store.tracks[real.id]?.rating, 4)
+        XCTAssertEqual(store.tracks[real.id]?.artworkCacheKey, "art")
+    }
+}
+
+final class DLNAAddressTests: XCTestCase {
+    private func control(_ address: String) throws -> String {
+        let xml = "<root><service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>\(address)</controlURL></service></root>"
+        return try DLNADescriptionParser().parseControlURL(
+            data: Data(xml.utf8), baseURL: URL(string: "http://10.0.0.5:8200/desc/root.xml")!).absoluteString
+    }
+
+    func testControlAddressForms() throws {
+        XCTAssertEqual(try control("/ctl/ContentDir"), "http://10.0.0.5:8200/ctl/ContentDir")
+        XCTAssertEqual(try control("/ctl?id=1&amp;x=2"), "http://10.0.0.5:8200/ctl?id=1&x=2")
+        XCTAssertEqual(try control("ctl"), "http://10.0.0.5:8200/desc/ctl")
+        XCTAssertEqual(try control("http://10.0.0.5:9000/c"), "http://10.0.0.5:9000/c")
+    }
+}
+
+final class OfflineIndexTests: XCTestCase {
+    /// Unpinning one source used to forget the saved songs of every other source.
+    func testIndexIsReadFromAllSourceFolders() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ids = [UUID(), UUID()]
+        for id in ids {
+            let folder = root.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: folder.appendingPathComponent("\(id.uuidString).mp3"))
+        }
+        XCTAssertEqual(OfflineCacheService.trackIDsOnDisk(cacheRoot: root), Set(ids))
+    }
+}
+
+final class QueueOrderTests: XCTestCase {
+    private func track(_ title: String) -> Track {
+        Track(title: title, source: MusicSourceID(), uri: .localFile(path: "/\(title)"), format: .mp3, durationSeconds: 1)
+    }
+
+    func testNextButtonLeavesRepeatOne() {
+        let queue = Queue()
+        queue.replace(with: [track("a"), track("b")])
+        queue.repeatMode = .one
+        XCTAssertEqual(queue.nextIndex, 0)
+        XCTAssertEqual(queue.skipIndex, 1)
+    }
+
+    func testRepeatOneWinsOverShuffle() {
+        let queue = Queue()
+        queue.replace(with: [track("a"), track("b"), track("c")])
+        queue.toggleShuffle()
+        queue.repeatMode = .one
+        XCTAssertEqual(queue.nextIndex, queue.currentIndex)
+    }
+
+    func testPlayNextWorksWithShuffle() {
+        let queue = Queue()
+        queue.replace(with: (0..<8).map { track("\($0)") })
+        queue.toggleShuffle()
+        queue.enqueue(track("wanted"))
+        XCTAssertEqual(queue.nextTrack?.title, "wanted")
+        // Every song is still played exactly once.
+        var seen = [queue.currentTrack!.title]
+        while queue.nextIndex != nil { queue.moveToNext(); seen.append(queue.currentTrack!.title) }
+        XCTAssertEqual(Set(seen).count, 9)
+        XCTAssertEqual(seen.count, 9)
+    }
+
+    /// Clear Queue with shuffle on used to crash.
+    func testClearingAShuffledQueue() {
+        let queue = Queue()
+        queue.replace(with: [track("a"), track("b")])
+        queue.toggleShuffle()
+        queue.replace(with: [])
+        XCTAssertNil(queue.currentTrack)
+        XCTAssertNil(queue.nextIndex)
+    }
+}

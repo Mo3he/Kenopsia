@@ -11,6 +11,8 @@ final class PlayerViewModel: ObservableObject {
     @Published var queue = Queue()
     @Published var lyrics: [LyricsLine] = []
     @Published var eqPreset: EQPreset = .flat
+    /// Why the current track couldn't be played, or nil.
+    @Published var playbackError: String?
     @Published var showingNowPlaying = false
     @Published var showingQueue = false
 
@@ -69,6 +71,7 @@ final class PlayerViewModel: ObservableObject {
         playback.$state.assign(to: &$state)
         playback.$queue.assign(to: &$queue)
         playback.$currentLyrics.assign(to: &$lyrics)
+        playback.$playbackError.assign(to: &$playbackError)
         playback.$currentEQPreset.assign(to: &$eqPreset)
         // Queue is a class; its internal @Published properties don't propagate through
         // our @Published var queue wrapper. Forward its objectWillChange so SwiftUI

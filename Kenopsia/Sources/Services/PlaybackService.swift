@@ -3,6 +3,7 @@ import CoreMedia
 import MediaPlayer
 import MusicKit
 import Combine
+import UIKit
 
 // MARK: - PlaybackService
 /// Coordinates the AudioEngine with the Queue model.
@@ -21,6 +22,8 @@ final class PlaybackService: ObservableObject {
     @Published private(set) var queue = Queue()
     @Published private(set) var currentLyrics: [LyricsLine] = []
     @Published private(set) var currentEQPreset: EQPreset = .flat
+    /// Why the current track couldn't be played, in plain language. nil when all is well.
+    @Published private(set) var playbackError: String?
 
     // MARK: - Dependencies
     private let engine: AudioEngine
@@ -34,7 +37,7 @@ final class PlaybackService: ObservableObject {
     private let streamPlayer = AVPlayer()
     private var streamObserver: Any?
     private var streamStatusObservation: NSKeyValueObservation?
-    private var streamTimeObservation: Any?
+    private var streamFailureObservation: NSKeyValueObservation?
     private var streamEndObserver: (any NSObjectProtocol)?   // stored token for AVPlayerItemDidPlayToEndTime
     // Monotonically incremented each time a new stream end observer is registered
     // or the stream is stopped. The observer closure captures its generation and
@@ -84,6 +87,22 @@ final class PlaybackService: ObservableObject {
     /// The in-flight resolveAndPlay task. Cancelled when a new play() is issued
     /// so stale resolves never overwrite newer playback.
     private var playTask: Task<Void, Never>?
+    /// True while resolveAndPlay is still finding or downloading the current track.
+    private var isResolving = false
+    /// Set when the current track has nothing loaded (it failed, or was paused while still
+    /// downloading), so the play button has to start it from scratch.
+    private var needsFullStart = false
+    /// The file the engine is playing. Seeking and route changes reopen it directly, which
+    /// also works for downloaded network tracks, whose resolved URL is not a file.
+    private var activeFileURL: URL?
+    /// What preScheduleNext put on the staging player. If the queue has changed since,
+    /// it must not be used, or the wrong song plays under the next song's title.
+    private var staged: (trackID: Track.ID, fileURL: URL, duration: Double)?
+    /// While a crossfade runs, the staging player is the one still fading out.
+    private var isCrossfading = false
+    /// Downloads in progress, so play and pre-scheduling share one instead of racing.
+    private var downloads: [Track.ID: Task<URL, Error>] = [:]
+
     // MARK: - Init
     init(
         engine: AudioEngine = AudioEngine(),
@@ -122,7 +141,9 @@ final class PlaybackService: ObservableObject {
         // (fading-out) player has fully stopped and is free to be reused as staging.
         engine.onCrossfadeCompleted = { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, let next = self.queue.nextTrack else { return }
+                guard let self else { return }
+                self.isCrossfading = false
+                guard let next = self.queue.nextTrack else { return }
                 await self.preScheduleNext(next)
             }
         }
@@ -143,7 +164,10 @@ final class PlaybackService: ObservableObject {
         // Persist queue whenever shuffle/repeat/tracks change (debounced via objectWillChange).
         queue.objectWillChange
             .debounce(for: .seconds(0.5), scheduler: RunLoop.main)
-            .sink { [weak self] _ in self?.writeStateToAppGroupNow() }
+            .sink { [weak self] _ in
+                self?.writeStateToAppGroupNow()
+                self?.refreshStagedTrack()
+            }
             .store(in: &cancellables)
 
         // Restore persisted queue so the user can resume where they left off.
@@ -168,8 +192,11 @@ final class PlaybackService: ObservableObject {
     }
 
     // MARK: - Playback commands
-    func play() {
+    func play() { play(startAt: 0) }
+
+    private func play(startAt seconds: Double) {
         guard let track = queue.currentTrack else { return }
+        discardStaleDownloads()
         playGeneration += 1
         stallTickCount = 0
         lastObservedPosition = -1
@@ -179,14 +206,19 @@ final class PlaybackService: ObservableObject {
         // track played locally (which temporarily sets currentPathIsCast = false).
         if currentPathIsCast || ChromecastService.shared.isCasting {
             currentPathIsCast = true
-            playTask = Task { await self.castCurrentTrack(track: track) }
+            playTask = Task { await self.castCurrentTrack(track: track, startAt: seconds) }
         } else {
-            playTask = Task { await resolveAndPlay(track: track) }
+            playTask = Task { await resolveAndPlay(track: track, startAt: seconds) }
         }
     }
 
     func pause() {
-        if currentPathIsCast {
+        if isResolving {
+            // Nothing is playing yet: stop fetching, and start over on the next play.
+            playTask?.cancel()
+            isResolving = false
+            needsFullStart = true
+        } else if currentPathIsCast {
             ChromecastService.shared.pause()
         } else if currentPathIsAppleMusic {
             musicPlayer.pause()
@@ -200,6 +232,13 @@ final class PlaybackService: ObservableObject {
     }
 
     func stop() {
+        playTask?.cancel()
+        isResolving = false
+        needsFullStart = false
+        playbackError = nil
+        staged = nil
+        activeFileURL = nil
+        isCrossfading = false
         engine.stopPlayers()
         stopStreamPlayer()
         stopMusicPlayer()
@@ -217,19 +256,18 @@ final class PlaybackService: ObservableObject {
 
     func togglePlayPause() {
         switch state.status {
-        case .playing:  pause()
+        case .playing, .buffering: pause()
         case .paused:   resumePlayback()
         default:        play()
         }
     }
 
     func next() {
-        guard queue.nextIndex != nil else {
-            state.status = .stopped
-            stopPositionTimer()
+        guard let index = queue.skipIndex else {
+            stop()
             return
         }
-        queue.moveToNext()
+        queue.currentIndex = index
         play()
     }
 
@@ -255,15 +293,22 @@ final class PlaybackService: ObservableObject {
             streamPlayer.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
             state.positionSeconds = seconds
         } else {
-            guard let track = queue.currentTrack else { return }
-            state.positionSeconds = seconds
-            positionOffset = seconds
-            Task {
-                guard let url = try? await sourceResolver.localURL(for: track),
-                      url.isFileURL,
-                      let file = try? AVAudioFile(forReading: url) else { return }
-                engine.seekActivePlayer(to: seconds, in: file)
+            // Stay inside the song, or the clock runs on past its end.
+            let end = max(0, state.durationSeconds - 0.25)
+            let target = max(0, state.durationSeconds > 0 ? min(seconds, end) : seconds)
+            state.positionSeconds = target
+            // Nothing loaded yet: the position is used when playback starts again.
+            guard !isResolving, !needsFullStart else { return }
+            let isPlaying = state.status == .playing
+            guard let url = activeFileURL, let file = try? AVAudioFile(forReading: url) else {
+                if isPlaying { play(startAt: target) } else { needsFullStart = true }
+                return
             }
+            engine.seekActivePlayer(to: target, in: file, startPlaying: isPlaying)
+            positionOffset = target
+            crossfadeTriggeredForCurrentTrack = false
+            stallTickCount = 0
+            lastObservedPosition = -1
         }
         updateNowPlayingPlaybackRate(state.status == .playing ? 1 : 0)
     }
@@ -373,57 +418,89 @@ final class PlaybackService: ObservableObject {
 
     /// Downloads a remote audio file to a temporary location so it can be opened by
     /// AVAudioFile and played through AVAudioEngine (enabling EQ and spectrum metering).
-    /// Returns nil if the download fails or is cancelled.
+    /// Returns nil if the download fails or is cancelled. For fetching ahead of time,
+    /// where a failure doesn't matter yet.
+    private func downloadToTemp(url: URL, track: Track) async -> URL? {
+        try? await fetchToTemp(url: url, track: track)
+    }
+
+    /// Same as downloadToTemp, but says what went wrong.
     /// Streams to disk via URLSession.download(for:) so memory stays bounded even
     /// for large lossless files.
-    private nonisolated func downloadToTemp(url: URL, track: Track) async -> URL? {
-        let ext = url.pathExtension.isEmpty ? (track.format.fileExtension) : url.pathExtension
+    private func fetchToTemp(url: URL, track: Track) async throws -> URL {
+        let ext = RemoteFileFetcher.fileExtension(for: url, format: track.format)
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(Self.streamTempPrefix)\(track.id.uuidString).\(ext)")
-        // If already downloaded (e.g. seeking back in same track), reuse it.
+        // If already downloaded (e.g. going back to a recent track), reuse it.
         if FileManager.default.fileExists(atPath: tempURL.path) { return tempURL }
-        do {
-            var request = URLRequest(url: url)
-            // Extract Authorization from query params if present (B2 private buckets).
-            if var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
-               let items = comps.queryItems,
-               let authIdx = items.firstIndex(where: { $0.name == "Authorization" }),
-               let token = items[authIdx].value {
-                var filtered = items; filtered.remove(at: authIdx)
-                comps.queryItems = filtered.isEmpty ? nil : filtered
-                request.url = comps.url ?? url
-                request.setValue(token, forHTTPHeaderField: "Authorization")
-            }
-            let (downloadedURL, response) = try await URLSession.shared.download(for: request)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-                try? FileManager.default.removeItem(at: downloadedURL)
-                return nil
-            }
-            // Move the downloaded file (typically in /tmp/CFNetworkDownload_*) to our
-            // stable temp path. Replace any existing item at the destination.
-            if FileManager.default.fileExists(atPath: tempURL.path) {
-                try? FileManager.default.removeItem(at: tempURL)
-            }
-            try FileManager.default.moveItem(at: downloadedURL, to: tempURL)
+        let session = await sourceResolver.downloadSession(for: track)
+        if let running = downloads[track.id] { return try await running.value }
+        let task = Task.detached(priority: .userInitiated) {
+            try await RemoteFileFetcher.download(from: url, session: session, to: tempURL)
             return tempURL
-        } catch {
-            return nil
         }
+        downloads[track.id] = task
+        defer { if downloads[track.id] == task { downloads[track.id] = nil } }
+        return try await task.value
+    }
+
+    /// Finds the track's audio as a file on this device, downloading it if needed.
+    private func playableFile(for track: Track) async throws -> URL {
+        let url = try await sourceResolver.localURL(for: track)
+        if url.isFileURL { return url }
+        do {
+            return try await fetchToTemp(url: url, track: track)
+        } catch SourceError.authenticationFailed {
+            // The sign-in may simply have expired. Try once more with a fresh one.
+            await sourceResolver.refreshSignIn(for: track)
+            let retryURL = try await sourceResolver.localURL(for: track)
+            return try await fetchToTemp(url: retryURL, track: track)
+        }
+    }
+
+    /// Stops downloads and deletes temp files that are no longer near the current track,
+    /// so skipping through a queue doesn't fetch, or keep, every song on the way.
+    private func discardStaleDownloads() {
+        let index = queue.currentIndex
+        var keep = Set([index - 1, index, index + 1]
+            .filter { queue.tracks.indices.contains($0) }
+            .map { queue.tracks[$0].id })
+        if let next = queue.nextTrack { keep.insert(next.id) }
+        for (id, task) in downloads where !keep.contains(id) { task.cancel() }
+        let names = Set(keep.map { "\(Self.streamTempPrefix)\($0.uuidString)" })
+        Task.detached(priority: .utility) { Self.purgeStreamTempFiles(keeping: names) }
     }
 
     /// Deletes every temp stream file produced by downloadToTemp. Called on init
     /// so we don't leak megabytes after each launch.
-    private nonisolated static func purgeStreamTempFiles() {
+    private nonisolated static func purgeStreamTempFiles(keeping names: Set<String> = []) {
         let tmp = FileManager.default.temporaryDirectory
         guard let entries = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
-        for entry in entries where entry.lastPathComponent.hasPrefix(streamTempPrefix) {
+        for entry in entries where entry.lastPathComponent.hasPrefix(streamTempPrefix)
+            && !names.contains(entry.deletingPathExtension().lastPathComponent) {
             try? FileManager.default.removeItem(at: entry)
         }
     }
 
     // MARK: - Private helpers
     private func resolveAndPlay(track: Track, startAt seconds: Double = 0) async {
+        // Between two tracks no sound is playing, so with the screen locked iOS may suspend
+        // the app while the next one downloads. Ask for the time to finish.
+        let backgroundTime = BackgroundTime(name: "Load track")
+        defer { backgroundTime.end() }
+        let generation = playGeneration
+        isResolving = true
+        defer { if generation == playGeneration { isResolving = false } }
+
         state.status = .buffering
+        state.positionSeconds = seconds
+        state.durationSeconds = track.durationSeconds
+        playbackError = nil
+        needsFullStart = false
+        staged = nil
+        activeFileURL = nil
+        isCrossfading = false
+        stopPositionTimer()
 
         // Stop ALL backends immediately so old audio never bleeds through while
         // we await URL resolution. Each backend is idempotent to double-stop.
@@ -439,85 +516,36 @@ final class PlaybackService: ObservableObject {
         }
 
         do {
-            let url = try await sourceResolver.localURL(for: track)
-            // If a newer play() was issued while we awaited, abandon this stale resolve.
-            guard !Task.isCancelled else { return }
-            let replayGain = replayGain(for: track)
-
-            if url.isFileURL {
-                // ── Local file path: AVAudioEngine (gapless, EQ) ──────────────────
-                // Falls back to AVPlayer if the engine can't start (e.g. simulator audio HAL issues).
-                currentPathIsStream = false
-                currentPathIsAppleMusic = false
-                positionOffset = seconds
-                var usedEngine = false
-                if let file = try? AVAudioFile(forReading: url),
-                   (try? engine.play(file: file, replayGainDB: replayGain)) != nil {
-                    usedEngine = true
-                    if seconds > 0 {
-                        engine.seekActivePlayer(to: seconds, in: file)
-                    }
-                }
-                if !usedEngine {
-                    // AVAudioEngine unavailable — fall back to AVPlayer for this track
-                    currentPathIsStream = true
-                    let item = AVPlayerItem(url: url)
-                    streamPlayer.replaceCurrentItem(with: item)
-                    streamPlayer.volume = state.volume
-                    if seconds > 0 {
-                        await streamPlayer.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
-                    }
-                    streamPlayer.play()
-                    observeStreamPlayer(track: track)
-                }
+            // Web radio never ends and can't be downloaded; anything else is played from a
+            // file, for EQ, spectrum, gapless and seeking.
+            let isLiveStream: Bool
+            switch track.uri {
+            case .webRadio, .remoteURL: isLiveStream = true
+            case .localFile, .subsonicID, .dlnaURL, .cloudFile, .appleMusicID: isLiveStream = false
+            }
+            if isLiveStream {
+                let url = try await sourceResolver.localURL(for: track)
+                guard !Task.isCancelled else { return }
+                await startStreamPlayer(asset: makeAVAssetExtractingAuth(from: url), track: track, at: seconds)
             } else {
-                // ── Remote URL: finite audio files (DLNA, Subsonic, B2) get downloaded
-                //    to a temp file so they play through AVAudioEngine with full EQ and
-                //    spectrum metering. Live streams (web radio) go direct to AVPlayer.
-                let isLiveStream: Bool
-                if case .webRadio = track.uri { isLiveStream = true }
-                else { isLiveStream = false }
-
-                if !isLiveStream, let tempFile = await downloadToTemp(url: url, track: track) {
-                    // Play through AVAudioEngine for EQ + spectrum
-                    guard !Task.isCancelled else { return }
-                    currentPathIsStream = false
-                    currentPathIsAppleMusic = false
-                    positionOffset = seconds
-                    var usedEngine = false
-                    if let file = try? AVAudioFile(forReading: tempFile),
-                       (try? engine.play(file: file, replayGainDB: replayGain)) != nil {
-                        usedEngine = true
-                        if seconds > 0 {
-                            engine.seekActivePlayer(to: seconds, in: file)
-                        }
-                    }
-                    if !usedEngine {
-                        // Engine failed -- fall back to AVPlayer
-                        currentPathIsStream = true
-                        let item = AVPlayerItem(url: tempFile)
-                        streamPlayer.replaceCurrentItem(with: item)
-                        streamPlayer.volume = state.volume
-                        if seconds > 0 {
-                            await streamPlayer.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
-                        }
-                        streamPlayer.play()
-                        observeStreamPlayer(track: track)
-                    }
-                } else {
-                    // Live stream or download failed -- use AVPlayer directly
-                    guard !Task.isCancelled else { return }
-                    currentPathIsStream = true
-                    currentPathIsAppleMusic = false
-                    let asset = makeAVAssetExtractingAuth(from: url)
-                    let item = AVPlayerItem(asset: asset)
-                    streamPlayer.replaceCurrentItem(with: item)
-                    streamPlayer.volume = state.volume
-                    if seconds > 0 {
-                        await streamPlayer.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
-                    }
-                    streamPlayer.play()
-                    observeStreamPlayer(track: track)
+                var fileURL = try await playableFile(for: track)
+                // If a newer play() was issued while we awaited, abandon this stale resolve.
+                guard !Task.isCancelled else { return }
+                if (try? AVAudioFile(forReading: fileURL)) == nil,
+                   await OfflineCacheService.shared.localURL(for: track) == fileURL {
+                    // A damaged offline copy (older versions could save an error page as a
+                    // song). Drop it and fetch the track again.
+                    await OfflineCacheService.shared.delete(track: track)
+                    fileURL = try await playableFile(for: track)
+                }
+                guard !Task.isCancelled else { return }
+                if !startEngine(fileURL: fileURL, track: track, at: seconds) {
+                    // AVAudioEngine can't start or can't read this format: AVPlayer might.
+                    await startStreamPlayer(asset: AVURLAsset(url: fileURL), track: track, at: seconds)
+                }
+                // Cloud files are listed by their folder names until their tags can be read.
+                if track.durationSeconds <= 0 {
+                    Task { await self.readDetails(of: track, from: fileURL) }
                 }
             }
 
@@ -525,11 +553,11 @@ final class PlaybackService: ObservableObject {
             // was issued and already set up its own playback, don't overwrite it.
             guard !Task.isCancelled else { return }
 
-            state.status = .playing
+            // A stream reports .playing itself once sound starts (see observeStreamPlayer).
+            if !currentPathIsStream || streamPlayer.timeControlStatus == .playing { state.status = .playing }
             playingTrackID = track.id
             gaplessExpectedGeneration = playGeneration
             state.currentTrackID = track.id
-            state.durationSeconds = track.durationSeconds
             state.positionSeconds = seconds
             state.nowPlayingTitle = track.title
             state.nowPlayingArtist = track.artist
@@ -558,12 +586,95 @@ final class PlaybackService: ObservableObject {
                 Task { await preScheduleNext(next) }
             }
         } catch {
-            state.status = .stopped
+            guard !Task.isCancelled, generation == playGeneration else { return }
+            failPlayback(SourceError.message(for: error))
         }
+    }
+
+    /// Starts the file on AVAudioEngine. Returns false if the engine or the file won't open.
+    private func startEngine(fileURL: URL, track: Track, at seconds: Double) -> Bool {
+        currentPathIsStream = false
+        currentPathIsAppleMusic = false
+        guard let file = try? AVAudioFile(forReading: fileURL), file.length > 0,
+              (try? engine.play(file: file, replayGainDB: replayGain(for: track))) != nil else { return false }
+        if seconds > 0 { engine.seekActivePlayer(to: seconds, in: file) }
+        positionOffset = seconds
+        activeFileURL = fileURL
+        state.durationSeconds = file.durationSeconds
+        return true
+    }
+
+    private func startStreamPlayer(asset: AVURLAsset, track: Track, at seconds: Double) async {
+        currentPathIsStream = true
+        currentPathIsAppleMusic = false
+        streamPlayer.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        streamPlayer.volume = state.volume
+        observeStreamPlayer(track: track)
+        if seconds > 0 {
+            await streamPlayer.seek(to: CMTime(seconds: seconds, preferredTimescale: 1000))
+        }
+        guard !Task.isCancelled else { return }
+        streamPlayer.play()
+    }
+
+    /// Stops trying and says why. The track stays current, so play tries it again.
+    private func failPlayback(_ message: String) {
+        PLog.service.warning("playback failed: \(message, privacy: .public)")
+        engine.stopPlayers()
+        stopStreamPlayer()
+        stopPositionTimer()
+        currentPathIsStream = false
+        activeFileURL = nil
+        needsFullStart = true
+        isResolving = false
+        playbackError = message
+        state.status = .paused
+        updateNowPlayingPlaybackRate(0)
+        writeStateToAppGroupNow()
+    }
+
+    /// Reads the real tags of a cloud file that has just arrived, and updates the library,
+    /// the queue and the player with them.
+    private func readDetails(of track: Track, from fileURL: URL) async {
+        let meta = await MetadataReader().read(url: fileURL)
+        var updated = LibraryStore.shared.tracks[track.id] ?? track
+        updated.apply(meta)
+        if let art = meta.artworkData, !art.isEmpty {
+            let key = ArtworkFetchService.generateCacheKey(artist: updated.artist, album: updated.album)
+            if !artworkCache.hasArtwork(forKey: key) { artworkCache.store(imageData: art, forKey: key) }
+            updated.artworkCacheKey = key
+        }
+        guard updated != track else { return }
+        if LibraryStore.shared.tracks[track.id] != nil { LibraryStore.shared.update(track: updated) }
+        for i in queue.tracks.indices where queue.tracks[i].id == track.id { queue.tracks[i] = updated }
+        guard state.currentTrackID == track.id else { return }
+        showNowPlaying(updated)
+    }
+
+    private func showNowPlaying(_ track: Track) {
+        state.nowPlayingTitle = track.title
+        state.nowPlayingArtist = track.artist
+        state.nowPlayingAlbum = track.album
+        state.nowPlayingArtworkCacheKey = track.artworkCacheKey
+        updateNowPlayingInfo(track: track)
+    }
+
+    /// Re-stages the next track after the queue, shuffle or repeat setting has changed.
+    private func refreshStagedTrack() {
+        guard !isResolving, !needsFullStart, !isCrossfading,
+              !currentPathIsStream, !currentPathIsAppleMusic, !currentPathIsCast,
+              activeFileURL != nil,
+              state.status == .playing || state.status == .paused else { return }
+        let next = queue.nextTrack
+        guard next?.id != staged?.trackID else { return }
+        staged = nil
+        engine.clearStaging()
+        if let next { Task { await preScheduleNext(next) } }
     }
 
     private func observeStreamPlayer(track: Track) {
         streamStatusObservation?.invalidate()
+        streamFailureObservation?.invalidate()
         if let obs = streamObserver {
             streamPlayer.removeTimeObserver(obs)
             streamObserver = nil
@@ -580,6 +691,33 @@ final class PlaybackService: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.streamEndGeneration == capturedGen else { return }
                 self.handleTrackFinished()
+            }
+        }
+        // Without these two, a dead station or a refused file looks like it is playing.
+        streamFailureObservation = streamPlayer.currentItem?.observe(\.status) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            let error = item.error
+            Task { @MainActor [weak self] in
+                guard let self, self.streamEndGeneration == capturedGen else { return }
+                let isRadio: Bool = if case .webRadio = track.uri { true } else { false }
+                let cause = (error as NSError?)?.userInfo[NSUnderlyingErrorKey] as? NSError
+                self.failPlayback(isRadio
+                    ? "This station can't be played right now. It may be off the air, or the address may have changed."
+                    : cause?.domain == NSURLErrorDomain
+                        ? SourceError.message(for: URLError(URLError.Code(rawValue: cause!.code)))
+                        : "This file can't be played. It may be damaged or in a format iOS doesn't support.")
+            }
+        }
+        streamStatusObservation = streamPlayer.observe(\.timeControlStatus) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor [weak self] in
+                guard let self, self.streamEndGeneration == capturedGen, self.currentPathIsStream else { return }
+                switch status {
+                case .playing: self.state.status = .playing
+                case .waitingToPlayAtSpecifiedRate where self.state.status == .playing:
+                    self.state.status = .buffering
+                default: break
+                }
             }
         }
         // Stream time updates
@@ -603,6 +741,8 @@ final class PlaybackService: ObservableObject {
         streamPlayer.replaceCurrentItem(with: nil)
         streamStatusObservation?.invalidate()
         streamStatusObservation = nil
+        streamFailureObservation?.invalidate()
+        streamFailureObservation = nil
         if let obs = streamObserver { streamPlayer.removeTimeObserver(obs) }
         streamObserver = nil
         if let obs = streamEndObserver { NotificationCenter.default.removeObserver(obs) }
@@ -625,7 +765,8 @@ final class PlaybackService: ObservableObject {
 
         do {
             guard let song = try await AppleMusicService.song(for: musicItemID) else {
-                state.status = .stopped; return
+                guard !Task.isCancelled else { return }
+                failPlayback("Apple Music couldn't find this song."); return
             }
             guard !Task.isCancelled else { return }
             musicPlayer.queue = [song]
@@ -636,7 +777,10 @@ final class PlaybackService: ObservableObject {
             let artKey = "applemusic:\(musicItemID.rawValue)"
             Task { await AppleMusicService.cacheArtwork(for: song, key: artKey) }
         } catch {
-            state.status = .stopped; return
+            guard !Task.isCancelled else { return }
+            currentPathIsAppleMusic = false
+            failPlayback("Apple Music couldn't play this song. Check your subscription and that Kenopsia may use Apple Music.")
+            return
         }
 
         state.status = .playing
@@ -700,6 +844,7 @@ final class PlaybackService: ObservableObject {
         }
         PLog.scheduler.debug("preScheduleNext: calling scheduleNext for '\(track.title, privacy: .public)'")
         engine.scheduleNext(file: file)
+        staged = (track.id, file.url, file.durationSeconds)
     }
 
     // MARK: - Cast session lifecycle
@@ -807,6 +952,10 @@ final class PlaybackService: ObservableObject {
     }
 
     private func resumePlayback() {
+        if needsFullStart {
+            play(startAt: state.positionSeconds)
+            return
+        }
         if currentPathIsCast {
             ChromecastService.shared.resume()
         } else if currentPathIsAppleMusic {
@@ -849,9 +998,9 @@ final class PlaybackService: ObservableObject {
         if let track = queue.currentTrack {
             statsStore.record(played: track)
         }
-        if queue.repeatMode == .one {
-            play()
-        } else if queue.nextIndex != nil {
+        // Repeat One takes the same route: its "next" track is itself. Restarting it with
+        // play() cut off the last seconds whenever crossfade was on.
+        if queue.nextIndex != nil {
             if currentPathIsCast || currentPathIsStream || currentPathIsAppleMusic {
                 // Streams and Apple Music tracks can't use gapless engine handoff;
                 // just advance the index and call play() to start the next item.
@@ -865,7 +1014,9 @@ final class PlaybackService: ObservableObject {
                     let nextGain = replayGain(for: nextTrack)
                     engine.preparePendingReplayGain(nextGain)
                 }
-                let transitioned = engine.transition(crossfade: engine.crossfadeDuration > 0)
+                let ready = staged.flatMap { $0.trackID == queue.nextTrack?.id ? $0 : nil }
+                staged = nil
+                let transitioned = ready != nil && engine.transition(crossfade: engine.crossfadeDuration > 0)
                 queue.moveToNext()
                 if !transitioned {
                     // Staging player had nothing queued (preScheduleNext failed).
@@ -875,6 +1026,10 @@ final class PlaybackService: ObservableObject {
                     return
                 }
                 state.status = .playing
+                activeFileURL = ready?.fileURL
+                isCrossfading = engine.crossfadeDuration > 0
+                stallTickCount = 0
+                lastObservedPosition = -1
                 PLog.service.debug("handleTrackFinished: transition OK → '\(self.queue.currentTrack?.title ?? "?", privacy: .public)'")
                 if let track = queue.currentTrack {
                     playingTrackID = track.id   // update so the next completion is accepted
@@ -893,7 +1048,10 @@ final class PlaybackService: ObservableObject {
                         engine.applyReplayGain(rg)
                     }
                     state.currentTrackID = track.id
-                    state.durationSeconds = track.durationSeconds
+                    state.durationSeconds = ready?.duration ?? track.durationSeconds
+                    if track.durationSeconds <= 0, let url = activeFileURL {
+                        Task { await self.readDetails(of: track, from: url) }
+                    }
                     state.positionSeconds = 0
                     state.nowPlayingTitle = track.title
                     state.nowPlayingArtist = track.artist
@@ -946,6 +1104,22 @@ final class PlaybackService: ObservableObject {
         if let track = queue.currentTrack {
             statsStore.record(played: track)
         }
+        let ready = staged
+        staged = nil
+        guard queue.nextIndex != nil else {
+            engine.stopPlayers()
+            state.status = .stopped
+            stopPositionTimer()
+            return
+        }
+        guard let ready, ready.trackID == queue.nextTrack?.id else {
+            // The queue changed in the last moment, so the engine moved on to a song that
+            // is no longer next. Start the right one.
+            queue.moveToNext()
+            play()
+            return
+        }
+        activeFileURL = ready.fileURL
         if queue.repeatMode == .one {
             // Repeat-one: the engine already transitioned to the same track's file
             // (since nextTrack == currentTrack for repeat-one). Just reset position
@@ -954,11 +1128,6 @@ final class PlaybackService: ObservableObject {
             positionOffset = 0
             writeStateToAppGroupNow()
             if let next = queue.nextTrack { Task { await preScheduleNext(next) } }
-            return
-        }
-        guard queue.nextIndex != nil else {
-            state.status = .stopped
-            stopPositionTimer()
             return
         }
         queue.moveToNext()
@@ -974,7 +1143,10 @@ final class PlaybackService: ObservableObject {
                 : track.replayGainTrack
             engine.applyReplayGain(replayGain)
             state.currentTrackID = track.id
-            state.durationSeconds = track.durationSeconds
+            state.durationSeconds = ready.duration
+            if track.durationSeconds <= 0 {
+                Task { await self.readDetails(of: track, from: ready.fileURL) }
+            }
             state.positionSeconds = 0
             state.nowPlayingTitle = track.title
             state.nowPlayingArtist = track.artist
@@ -1227,16 +1399,17 @@ final class PlaybackService: ObservableObject {
     /// Player nodes lose their scheduled buffers, so we reschedule from the current position.
     private func handleEngineConfigChange() {
         // Only relevant if we were playing via the engine path.
-        guard !currentPathIsStream, !currentPathIsAppleMusic,
+        guard !currentPathIsStream, !currentPathIsAppleMusic, !currentPathIsCast,
+              !isResolving, !needsFullStart,
               state.status == .playing || state.status == .paused,
-              let track = queue.currentTrack else { return }
+              let track = queue.currentTrack, let url = activeFileURL else { return }
 
         let position = state.positionSeconds
         let wasPlaying = state.status == .playing
+        staged = nil
+        isCrossfading = false
         Task {
-            guard let url = try? await sourceResolver.localURL(for: track),
-                  url.isFileURL,
-                  let file = try? AVAudioFile(forReading: url) else { return }
+            guard let file = try? AVAudioFile(forReading: url) else { return }
             do {
                 try engine.resumeActivePlayer(at: position, in: file)
                 // resumeActivePlayer reschedules from `position`, which resets the
@@ -1348,4 +1521,28 @@ final class PlaybackService: ObservableObject {
         queue.replace(with: demoQueue.tracks, startAt: demoQueue.currentIndex)
     }
 #endif
+}
+
+// MARK: - BackgroundTime
+/// Keeps the app awake for a short job. Ends itself if iOS calls time.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
+private extension AVAudioFile {
+    var durationSeconds: Double {
+        let rate = processingFormat.sampleRate
+        return rate > 0 ? Double(length) / rate : 0
+    }
 }

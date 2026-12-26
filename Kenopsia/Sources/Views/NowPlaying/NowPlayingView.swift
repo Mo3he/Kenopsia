@@ -63,6 +63,15 @@ struct NowPlayingView: View {
 
                 trackInfo
 
+                if let problem = player.playbackError {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 6)
+                }
+
                 Spacer(minLength: 0)
 
                 audioInfoRow
@@ -476,6 +485,10 @@ struct ScrubBar: View {
             }
             .frame(height: isDragging ? 5 : 3)
             .animation(.easeInOut(duration: 0.1), value: isDragging)
+            // The bar is thin; make the area around it draggable too.
+            .frame(height: 36)
+            .contentShape(Rectangle())
+            .frame(height: 10)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
@@ -489,8 +502,15 @@ struct ScrubBar: View {
                     }
             )
         }
-        .frame(height: 10)   // generous tap target; visual bar is smaller via frame(height:) inside
-        .contentShape(Rectangle())
+        .frame(height: 10)
+        .accessibilityElement()
+        .accessibilityLabel("Position")
+        .accessibilityValue(Text(Duration.seconds(player.state.positionSeconds)
+            .formatted(.units(allowed: [.minutes, .seconds], width: .wide))))
+        .accessibilityAdjustableAction { direction in
+            let step = direction == .increment ? 15.0 : -15.0
+            player.seek(to: max(0, player.state.positionSeconds + step))
+        }
     }
 }
 
@@ -606,30 +626,40 @@ struct TransportControls: View {
                     .opacity(player.queue.shuffleMode == .on ? 1 : 0.35)
                     .foregroundStyle(player.queue.shuffleMode == .on ? accent : .white)
             }
+            .accessibilityLabel("Shuffle")
+            .accessibilityValue(player.queue.shuffleMode == .on ? "On" : "Off")
             Spacer()
             Button { player.previous() } label: {
                 Image(systemName: "backward.fill")
                     .font(.title)
                     .foregroundStyle(.white)
             }
+            .accessibilityLabel("Previous")
             Spacer()
             Button { player.togglePlayPause() } label: {
                 ZStack {
                     Circle()
                         .fill(Color.white.opacity(0.08))
                         .frame(width: 72, height: 72)
-                    Image(systemName: player.state.status == .playing ? "pause.fill" : "play.fill")
-                        .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(.white)
-                        .offset(x: player.state.status == .playing ? 0 : 2)
+                    if player.state.status == .buffering {
+                        ProgressView().tint(.white).controlSize(.large)
+                    } else {
+                        Image(systemName: player.state.status == .playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 28, weight: .medium))
+                            .foregroundStyle(.white)
+                            .offset(x: player.state.status == .playing ? 0 : 2)
+                    }
                 }
             }
+            .accessibilityLabel(player.state.status == .playing ? "Pause"
+                                : player.state.status == .buffering ? "Loading" : "Play")
             Spacer()
             Button { player.next() } label: {
                 Image(systemName: "forward.fill")
                     .font(.title)
                     .foregroundStyle(.white)
             }
+            .accessibilityLabel("Next")
             Spacer()
             Button {
                 let modes: [RepeatMode] = [.off, .all, .one]
@@ -640,6 +670,9 @@ struct TransportControls: View {
                     .opacity(player.queue.repeatMode == .off ? 0.35 : 1)
                     .foregroundStyle(player.queue.repeatMode == .off ? .white : accent)
             }
+            .accessibilityLabel("Repeat")
+            .accessibilityValue(player.queue.repeatMode == .one ? "One song"
+                                : player.queue.repeatMode == .all ? "All" : "Off")
         }
         .font(.title2)
     }

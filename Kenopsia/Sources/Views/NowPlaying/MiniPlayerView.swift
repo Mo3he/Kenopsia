@@ -20,7 +20,8 @@ struct MiniPlayerView: View {
                             .fill(accent)
                             .frame(width: 5, height: 5)
                             .opacity(player.state.status == .playing ? 1 : 0)
-                        Text("NOW PLAYING")
+                        Text(player.playbackError != nil ? "CAN'T PLAY"
+                             : player.state.status == .buffering ? "LOADING" : "NOW PLAYING")
                             .font(.system(size: 8, weight: .bold))
                             .tracking(1.5)
                             .foregroundStyle(accent)
@@ -29,32 +30,53 @@ struct MiniPlayerView: View {
                         .font(.system(.subheadline, design: .default).bold())
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text((player.queue.currentTrack?.artist ?? "").uppercased())
-                        .font(.system(size: 9, weight: .medium))
-                        .tracking(0.8)
-                        .foregroundStyle(.white.opacity(0.4))
-                        .lineLimit(1)
+                    if let problem = player.playbackError {
+                        Text(problem)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+                    } else {
+                        Text((player.queue.currentTrack?.artist ?? "").uppercased())
+                            .font(.system(size: 9, weight: .medium))
+                            .tracking(0.8)
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 18) {
+                HStack(spacing: 8) {
                     Button { player.togglePlayPause() } label: {
-                        Image(systemName: player.state.status == .playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(.white)
+                        Group {
+                            if player.state.status == .buffering {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: player.state.status == .playing ? "pause.fill" : "play.fill")
+                                    .font(.system(size: 19, weight: .medium))
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
                     }
+                    .accessibilityLabel(player.state.status == .playing ? "Pause"
+                                        : player.state.status == .buffering ? "Loading" : "Play")
                     Button { player.next() } label: {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
                     }
+                    .accessibilityLabel("Next")
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 11)
             .background {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(.ultraThinMaterial)
+                    // The text is always white, so the bar has to be dark in light mode too.
+                    .fill(Color(white: 0.11))
             }
             .overlay(alignment: .bottom) {
                 GeometryReader { geo in
