@@ -77,6 +77,11 @@ actor DLNABrowser {
 
     // MARK: - SOAP Browse action
     private func soapBrowse(objectID: String, controlURL: URL, startingIndex: Int = 0) async throws -> DLNABrowseResult {
+        // Some servers use folder paths as IDs, which can contain "&" or "<".
+        let objectID = objectID
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
         let body = """
         <?xml version="1.0" encoding="utf-8"?>
         <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -350,8 +355,10 @@ class DLNAResponseParser: NSObject, XMLParserDelegate {
         let unescaped = escaped
             .replacingOccurrences(of: "&lt;",  with: "<")
             .replacingOccurrences(of: "&gt;",  with: ">")
-            .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&apos;", with: "'")
+            // Last, so a title that contains "&amp;lt;" isn't unescaped twice.
+            .replacingOccurrences(of: "&amp;", with: "&")
         guard let didlData = unescaped.data(using: .utf8) else { throw DLNAError.parseError }
 
         let parser = XMLParser(data: didlData)
@@ -461,7 +468,11 @@ class DLNADescriptionParser: NSObject, XMLParserDelegate {
         parser.delegate = self
         parser.parse()
         guard let path = controlURL else { throw DLNAError.controlURLNotFound }
-        return baseURL.deletingLastPathComponent().appendingPathComponent(path)
+        // The address may be relative ("ctl/x"), absolute on the server ("/ctl/x?id=1") or
+        // a full URL. Resolving it against the description's own URL handles all three.
+        guard let url = URL(string: path.trimmingCharacters(in: .whitespacesAndNewlines),
+                            relativeTo: baseURL)?.absoluteURL else { throw DLNAError.controlURLNotFound }
+        return url
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String,
