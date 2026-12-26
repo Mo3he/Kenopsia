@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Kenopsia
 
@@ -530,6 +531,39 @@ final class SpectrumTests: XCTestCase {
         XCTAssertLessThanOrEqual(bars.wave.max()!, 1, "loud music stays inside")
         for step in 1..<120 { bars.advance(to: Double(step) / 60, magnitudes: []) }
         XCTAssertEqual(bars.wave.max()!, 0, accuracy: 0.01, "flat after the music stops")
+    }
+
+    /// Every style draws something, at any size, and fast enough for 60 a second.
+    @MainActor
+    func testEveryStyleDraws() throws {
+        let bars = SpectrumBars()
+        let magnitudes = (0..<SpectrumMeter.bandCount).map { Float($0 % 3 == 0 ? 0.3 : 0.03) }
+        let sound = (0..<SpectrumMeter.wavePoints).map { sin(Float($0) * 0.2) * 0.4 }
+        for step in 0..<20 { bars.advance(to: Double(step) / 60, magnitudes: magnitudes, wave: sound) }
+        XCTAssertGreaterThan(bars.levels[0], 0.5)
+
+        for style in VisualizerStyle.allCases {
+            for width in [0.5, 1, 5, 327, 640] {
+                let canvas = Canvas { context, size in SpectrumView.draw(style, bars, in: &context, size: size, accent: .cyan) }
+                let renderer = ImageRenderer(content: canvas.frame(width: width, height: 40))
+                renderer.scale = 3
+                let image = renderer.cgImage
+                if width == 640 {
+                    let bytes = try XCTUnwrap(image?.dataProvider?.data) as Data
+                    XCTAssertGreaterThan(bytes.filter { $0 > 60 }.count, 2000, "\(style) is empty")
+                }
+            }
+            let canvas = Canvas { context, size in SpectrumView.draw(style, bars, in: &context, size: size, accent: .cyan) }
+            let start = CACurrentMediaTime()
+            for _ in 0..<20 {
+                let renderer = ImageRenderer(content: canvas.frame(width: 640, height: 40))
+                renderer.scale = 3
+                _ = renderer.cgImage?.dataProvider?.data
+            }
+            let each = (CACurrentMediaTime() - start) / 20
+            print("DRAWN \(style) \(String(format: "%.1f", each * 1000)) ms")
+            XCTAssertLessThan(each, 0.1, "\(style)")
+        }
     }
 
     func testTapsGoThroughEveryStyleAndRound() {

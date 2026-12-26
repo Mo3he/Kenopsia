@@ -8,7 +8,7 @@
 #
 # Examples:
 #   ./scripts/take_screenshots.sh
-#   ./scripts/take_screenshots.sh "iPhone 17 Pro"
+#   ./scripts/take_screenshots.sh "iPhone 18 Pro"
 
 set -euo pipefail
 
@@ -19,8 +19,8 @@ SCHEME="KenopsiaScreenshots"
 OUTPUT_DIR="$ROOT_DIR/screenshots"
 
 DEFAULT_DEVICES=(
-    "iPhone 17 Pro"
-    "iPhone 17 Pro Max"
+    "iPhone 18 Pro"
+    "iPhone 18 Pro Max"
     "iPad Pro 13-inch (M5)"
 )
 

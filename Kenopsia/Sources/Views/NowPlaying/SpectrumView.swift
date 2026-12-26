@@ -2,14 +2,17 @@ import SwiftUI
 
 // MARK: - VisualizerStyle
 enum VisualizerStyle: String, CaseIterable {
-    case retro, mirror, wave, scope
+    case retro, rainbow, threads, pulse, dots, wave, scope
 
     static let settingKey = "visualizerStyle"
 
     var displayName: String {
         switch self {
         case .retro: "Retro"
-        case .mirror: "Mirror"
+        case .rainbow: "Rainbow"
+        case .threads: "Threads"
+        case .pulse: "Pulse"
+        case .dots: "Dots"
         case .wave: "Wave"
         case .scope: "Scope"
         }
@@ -117,12 +120,7 @@ struct SpectrumView: View {
                     bars.advance(to: now, magnitudes: isPlaying ? meter.levels(at: now) : [],
                                  wave: isPlaying && style == .scope ? meter.wave(at: now) : [])
                 }
-                switch style {
-                case .retro: Self.drawRetro(bars, in: &context, size: size)
-                case .mirror: Self.drawMirror(bars, in: &context, size: size, accent: accent)
-                case .wave: Self.drawWave(bars, in: &context, size: size, accent: accent)
-                case .scope: Self.drawScope(bars, in: &context, size: size, accent: accent)
-                }
+                Self.draw(style, bars, in: &context, size: size, accent: accent)
             }
         }
         .accessibilityHidden(true)
@@ -144,22 +142,121 @@ struct SpectrumView: View {
         #endif
     }
 
-    /// Round bars that grow from the middle, up and down.
-    private static func drawMirror(_ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize, accent: Color) {
-        // Twice as many as there are bands, with the ones in between halfway.
-        let heights = (0..<(bars.levels.count * 2 - 1)).map { index in
-            (bars.levels[index / 2] + bars.levels[(index + 1) / 2]) / 2
+    static func draw(_ style: VisualizerStyle, _ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize, accent: Color) {
+        switch style {
+        case .retro: drawRetro(bars, in: &context, size: size)
+        case .rainbow: drawRainbow(bars, in: &context, size: size)
+        case .threads: drawThreads(bars, in: &context, size: size)
+        case .pulse: drawPulse(bars, in: &context, size: size)
+        case .dots: drawDots(bars, in: &context, size: size)
+        case .wave: drawWave(bars, in: &context, size: size, accent: accent)
+        case .scope: drawScope(bars, in: &context, size: size, accent: accent)
         }
-        let step = size.width / CGFloat(heights.count), width = step * 0.55
+    }
+
+    /// From low notes to high ones.
+    private static let rainbow = [Color(red: 0.95, green: 0.25, blue: 0.60), Color(red: 1.00, green: 0.55, blue: 0.15),
+                                  Color(red: 0.98, green: 0.85, blue: 0.20), Color(red: 0.45, green: 0.88, blue: 0.35),
+                                  Color(red: 0.15, green: 0.82, blue: 0.75), Color(red: 0.25, green: 0.60, blue: 1.00),
+                                  Color(red: 0.62, green: 0.38, blue: 1.00)]
+
+    /// The level at a place between 0 and 1, with a smooth way from one band to the next.
+    private static func level(_ levels: [CGFloat], at place: CGFloat) -> CGFloat {
+        let position = min(max(place, 0), 1) * CGFloat(levels.count - 1)
+        let band = min(Int(position), levels.count - 2), part = position - CGFloat(band)
+        return levels[band] + (levels[band + 1] - levels[band]) * (1 - cos(part * .pi)) / 2
+    }
+
+    /// One hill for every two bands, with a dip on either side.
+    private static func hills(_ levels: [CGFloat]) -> [CGFloat] {
+        let tops = stride(from: 0, to: levels.count - 1, by: 2).map { max(levels[$0], levels[$0 + 1]) }
+        var heights = [CGFloat(0)]
+        for (index, top) in tops.enumerated() {
+            heights.append(top)
+            heights.append(index == tops.count - 1 ? 0 : min(top, tops[index + 1]) * 0.3)
+        }
+        return heights
+    }
+
+    /// Bars in all colours, with their peaks in violet and a reflection below.
+    private static func drawRainbow(_ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize) {
+        let count = max(1, Int(size.width / 6)), step = size.width / CGFloat(count), width = step * 0.7
+        let floor = size.height * 0.72
+        var lit = Path(), held = Path(), mirrored = Path()
+        for index in 0..<count {
+            let place = (CGFloat(index) + 0.5) / CGFloat(count), x = (CGFloat(index) + 0.5) * step - width / 2
+            let height = max(1, level(bars.levels, at: place) * floor), peak = max(height, level(bars.peaks, at: place) * floor)
+            lit.addRect(CGRect(x: x, y: floor - height, width: width, height: height))
+            held.addRect(CGRect(x: x, y: floor - peak, width: width, height: peak - height))
+            mirrored.addRect(CGRect(x: x, y: floor + 1, width: width, height: height * 0.38))
+        }
+        let colours = GraphicsContext.Shading.linearGradient(Gradient(colors: rainbow), startPoint: .zero,
+                                                             endPoint: CGPoint(x: size.width, y: 0))
+        context.fill(held, with: .color(rainbow[6].opacity(0.6)))
+        context.fill(lit, with: colours)
+        context.opacity = 0.3
+        context.fill(mirrored, with: colours)
+    }
+
+    /// Fine lines that swell up and down, one bundle for every two bands.
+    private static func drawThreads(_ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize) {
+        let middle = size.height / 2, bundles = bars.levels.count / 2, lines = 6
+        let step = size.width / CGFloat(bundles)
+        for bundle in 0..<bundles {
+            let height = max(bars.levels[bundle * 2], bars.levels[bundle * 2 + 1]) * (middle - 1)
+            let centre = (CGFloat(bundle) + 0.5) * step, reach = step * 0.62
+            var path = Path()
+            for line in 1...lines {
+                let top = height * CGFloat(line) / CGFloat(lines)
+                for side in [-top, top] {
+                    path.move(to: CGPoint(x: centre - reach, y: middle))
+                    path.addCurve(to: CGPoint(x: centre, y: middle + side), control1: CGPoint(x: centre - reach * 0.45, y: middle),
+                                  control2: CGPoint(x: centre - reach * 0.4, y: middle + side))
+                    path.addCurve(to: CGPoint(x: centre + reach, y: middle), control1: CGPoint(x: centre + reach * 0.4, y: middle + side),
+                                  control2: CGPoint(x: centre + reach * 0.45, y: middle))
+                }
+            }
+            context.stroke(path, with: .color(rainbow[bundle % rainbow.count]), lineWidth: 0.8)
+        }
+    }
+
+    /// Two soft shapes around the middle: the sound, and behind it the peaks.
+    private static func drawPulse(_ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize) {
+        let middle = size.height / 2
+        func shape(_ levels: [CGFloat]) -> Path {
+            let heights = hills(levels).map { max(0.02, $0) * (middle - 1) }
+            let step = size.width / CGFloat(heights.count - 1)
+            let top = heights.enumerated().map { CGPoint(x: CGFloat($0) * step, y: middle - $1) }
+            // In one go along the top and back along the bottom: two halves would leave a line.
+            return smoothLine(through: top + top.reversed().map { CGPoint(x: $0.x, y: size.height - $0.y) })
+        }
+        let across = CGPoint(x: size.width, y: 0)
+        context.fill(shape(bars.peaks), with: .linearGradient(Gradient(colors: [Color(red: 0.90, green: 0.10, blue: 0.42), rainbow[6].opacity(0.5)]),
+                                                              startPoint: .zero, endPoint: across))
+        context.fill(shape(bars.levels), with: .linearGradient(Gradient(colors: [Color(red: 0.80, green: 0.35, blue: 1), rainbow[5]]),
+                                                               startPoint: .zero, endPoint: across))
+    }
+
+    /// A grid of dots that get smaller towards the edge of the sound.
+    private static func drawDots(_ bars: SpectrumBars, in context: inout GraphicsContext, size: CGSize) {
+        let step: CGFloat = size.width > 500 ? 5 : 4, columns = Int(size.width / step), rows = Int(size.height / 2 / step)
+        guard columns > 1 else { return }
+        let hills = hills(bars.levels)
+        let left = (size.width - CGFloat(columns - 1) * step) / 2, middle = size.height / 2
         var path = Path()
-        for (index, level) in heights.enumerated() {
-            let height = max(width, level * size.height)
-            path.addRoundedRect(in: CGRect(x: (CGFloat(index) + 0.5) * step - width / 2, y: (size.height - height) / 2,
-                                           width: width, height: height),
-                                cornerSize: CGSize(width: width / 2, height: width / 2))
+        for column in 0..<columns {
+            let height = level(hills, at: CGFloat(column) / CGFloat(columns - 1)) * CGFloat(rows) + 0.5
+            for row in 0...rows {
+                let share = min(1, height - CGFloat(row))
+                guard share > 0.1 else { break }
+                let width = step * 0.8 * (0.35 + 0.65 * share), x = left + CGFloat(column) * step - width / 2
+                for y in row == 0 ? [middle] : [middle - CGFloat(row) * step, middle + CGFloat(row) * step] {
+                    path.addEllipse(in: CGRect(x: x, y: y - width / 2, width: width, height: width))
+                }
+            }
         }
-        context.fill(path, with: .linearGradient(Gradient(colors: [accent.opacity(0.45), accent, accent.opacity(0.45)]),
-                                                 startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        context.fill(path, with: .linearGradient(Gradient(colors: [rainbow[1], rainbow[2]]), startPoint: .zero,
+                                                 endPoint: CGPoint(x: size.width, y: 0)))
     }
 
     /// A smooth hill over all the bands.

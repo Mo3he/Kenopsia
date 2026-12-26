@@ -10,7 +10,7 @@ xcodegen generate
 
 # Build for simulator
 xcodebuild -project Kenopsia.xcodeproj -scheme Kenopsia \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' build
 
 # Check errors only
 xcodebuild ... build 2>&1 | grep -E "error:|BUILD SUCCEEDED|BUILD FAILED"
