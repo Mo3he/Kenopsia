@@ -83,6 +83,7 @@ struct OnboardingView: View {
             // Straight to choosing a source; the list itself is one tap away in its tab.
             AddSourceView()
                 .environmentObject(sources)
+                .tint(accentColor)
         }
     }
 }

@@ -273,7 +273,7 @@ struct SourceDetailView: View {
                         .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                     HStack {
                         Text("Port"); Spacer()
-                        TextField("8200", value: nasPortBinding, format: .number)
+                        TextField("8200", value: nasPortBinding, format: .number.grouping(.never))
                             .keyboardType(.numberPad).multilineTextAlignment(.trailing)
                     }
                 }
@@ -623,7 +623,7 @@ struct AddSourceConfigView: View {
                         .onChange(of: nasHost) { _, _ in connectionStatus = .idle }
                     HStack {
                         Text("Port"); Spacer()
-                        TextField("8200", value: $nasPort, format: .number)
+                        TextField("8200", value: $nasPort, format: .number.grouping(.never))
                             .keyboardType(.numberPad).multilineTextAlignment(.trailing)
                     }
                 }
