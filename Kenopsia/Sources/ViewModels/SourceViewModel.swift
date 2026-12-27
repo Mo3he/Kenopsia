@@ -371,7 +371,8 @@ final class SourceViewModel: ObservableObject {
 
     // MARK: - New music on servers
     private var lastCheck: [MusicSourceID: Date] = [:]
-    private static func revisionKey(_ id: MusicSourceID) -> String { "serverRevision_\(id.rawValue)" }
+    /// Change the name when a scan learns to read more, so every server is read again once.
+    private static func revisionKey(_ id: MusicSourceID) -> String { "serverRevision2_\(id.rawValue)" }
 
     /// Scans a server, but only when it has other music than last time. A failed check is no
     /// news: the user didn't ask for it.

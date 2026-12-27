@@ -288,6 +288,7 @@ struct JellyfinSong: Decodable {
             albumArtist: AlbumArtist ?? artist,
             album: Album ?? "",
             genre: Genres?.first ?? "",
+            moreGenres: Genres.map { Array($0.dropFirst()) },
             year: ProductionYear,
             trackNumber: IndexNumber,
             discNumber: ParentIndexNumber,

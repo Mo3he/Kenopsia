@@ -455,6 +455,7 @@ struct AlbumGridCell: View {
             }
         }
         .onAppear { loadArtwork() }
+        .onChange(of: album.coverKey) { loadArtwork() }
         .onReceive(NotificationCenter.default.publisher(for: ArtworkCache.artworkDidUpdate)) { notification in
             guard let key = notification.userInfo?["key"] as? String,
                   key == resolvedKey else { return }
@@ -463,26 +464,10 @@ struct AlbumGridCell: View {
     }
 
     private func loadArtwork() {
-        let key = album.artworkCacheKey
-            ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
+        let key = album.coverKey
         resolvedKey = key
         artworkImage = ArtworkCache.shared.gridImage(forKey: key)
-        if artworkImage == nil {
-            // A server album has its own cover, stored under the key this cell shows.
-            let owner = album.artworkCacheKey.flatMap { key in
-                album.trackIDs.lazy.compactMap { LibraryStore.shared.tracks[$0] }
-                    .first { $0.artworkCacheKey == key }
-            }
-            Task {
-                if let owner {
-                    await ArtworkFetchService.shared.fetchIfNeeded(for: owner)
-                } else {
-                    await ArtworkFetchService.shared.fetchAlbumArtIfNeeded(
-                        artist: album.artist, album: album.title
-                    )
-                }
-            }
-        }
+        if artworkImage == nil { album.fetchMissingCover() }
     }
 }
 
@@ -548,6 +533,7 @@ struct AlbumRowView: View {
                 .frame(height: 0.5)
         }
         .onAppear { loadArtwork() }
+        .onChange(of: album.coverKey) { loadArtwork() }
         .onReceive(NotificationCenter.default.publisher(for: ArtworkCache.artworkDidUpdate)) { notification in
             guard let key = notification.userInfo?["key"] as? String,
                   key == resolvedKey else { return }
@@ -556,10 +542,10 @@ struct AlbumRowView: View {
     }
 
     private func loadArtwork() {
-        let key = album.artworkCacheKey
-            ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
+        let key = album.coverKey
         resolvedKey = key
         artworkImage = ArtworkCache.shared.gridImage(forKey: key)
+        if artworkImage == nil { album.fetchMissingCover() }
     }
 }
 
@@ -586,6 +572,11 @@ struct ArtistListView: View {
         AlphaSections(sections: sections, showsLetters: layout == .list || lettersFillRows(sections)) { artist in
             NavigationLink(destination: ArtistDetailView(artist: artist)) { cell(artist) }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Play", systemImage: "play") { player.play(tracks: library.songs(by: artist)) }
+                    Button("Shuffle", systemImage: "shuffle") { player.play(tracks: library.songs(by: artist).shuffled()) }
+                    AddToPlaylistMenu(trackIDs: library.songs(by: artist).map(\.id))
+                }
         }
     }
 
@@ -1228,11 +1219,9 @@ struct PlaylistListView: View {
 
 // MARK: - AlbumDetailView
 struct AlbumDetailView: View {
-    @Environment(\.kAccentFill) private var accentFill
     let album: Album
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
-    @Environment(\.kAccent) var accent
     @State private var artworkImage: UIImage?
     @State private var editingTrack: Track?
     @State private var showingAlbumEditor = false
@@ -1353,8 +1342,9 @@ struct AlbumDetailView: View {
                 .environmentObject(library)
         }
         .onAppear { loadArtwork() }
-        .onReceive(NotificationCenter.default.publisher(for: ArtworkCache.artworkDidUpdate)) { _ in
-            loadArtwork()
+        .onChange(of: album.coverKey) { loadArtwork() }
+        .onReceive(NotificationCenter.default.publisher(for: ArtworkCache.artworkDidUpdate)) { notification in
+            if notification.userInfo?["key"] as? String == album.coverKey { loadArtwork() }
         }
     }
 
@@ -1454,31 +1444,7 @@ struct AlbumDetailView: View {
                     MetaChip(text: totalDuration)
                 }
 
-                HStack(spacing: 12) {
-                    Button { player.play(tracks: tracks) } label: {
-                        Text("PLAY")
-                            .font(.system(.caption2, weight: .bold))
-                            .tracking(2.5)
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(accentFill)
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    Button {
-                        let shuffled = tracks.shuffled()
-                        player.play(tracks: shuffled)
-                    } label: {
-                        Text("SHUFFLE")
-                            .font(.system(.caption2, weight: .bold))
-                            .tracking(2.5)
-                            .foregroundStyle(accent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 13)
-                            .background(accent.opacity(0.15))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                }
+                PlayButtons(tracks: tracks)
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
             }
@@ -1495,9 +1461,9 @@ struct AlbumDetailView: View {
     }
 
     private func loadArtwork() {
-        let key = album.artworkCacheKey
-            ?? ArtworkFetchService.generateCacheKey(artist: album.artist, album: album.title)
+        let key = album.coverKey
         artworkImage = ArtworkCache.shared.fullImage(forKey: key)
+        if artworkImage == nil { album.fetchMissingCover() }
     }
 }
 
@@ -1577,20 +1543,51 @@ struct DetailTrackRow: View {
     }
 }
 
+// MARK: - PlayButtons
+/// Play and Shuffle, for an album, an artist or a playlist.
+struct PlayButtons: View {
+    let tracks: [Track]
+    @EnvironmentObject var player: PlayerViewModel
+    @Environment(\.kAccent) private var accent
+    @Environment(\.kAccentFill) private var accentFill
+
+    var body: some View {
+        HStack(spacing: 12) {
+            button("PLAY", color: .black, background: accentFill) { player.play(tracks: tracks) }
+            button("SHUFFLE", color: accent, background: accent.opacity(0.15)) { player.play(tracks: tracks.shuffled()) }
+        }
+        .buttonStyle(.borderless)   // in a list, a tap would otherwise press both
+        .disabled(tracks.isEmpty)
+    }
+
+    private func button(_ title: String, color: Color, background: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(.caption2, weight: .bold))
+                .tracking(2.5)
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 13)
+                .background(background)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+    }
+}
+
 // MARK: - ArtistDetailView
 struct ArtistDetailView: View {
     let artist: Artist
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
 
-    var albums: [Album] {
-        artist.albumIDs
-            .compactMap { id in library.albums.first(where: { $0.id == id }) }
-            .sorted { ($0.year ?? 0) > ($1.year ?? 0) }
-    }
+    var albums: [Album] { library.albums(by: artist) }
 
     var body: some View {
         List {
+            PlayButtons(tracks: library.songs(by: artist))
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
+                .listRowSeparator(.hidden)
             ForEach(albums) { album in
                 NavigationLink(destination: AlbumDetailView(album: album)) {
                     AlbumRowView(album: album)
@@ -1631,7 +1628,6 @@ struct ArtistDetailView: View {
 
 // MARK: - PlaylistDetailView
 struct PlaylistDetailView: View {
-    @Environment(\.kAccentFill) private var accentFill
     private let opened: Playlist
     @EnvironmentObject var library: LibraryViewModel
     @EnvironmentObject var player: PlayerViewModel
@@ -1746,32 +1742,7 @@ struct PlaylistDetailView: View {
                 MetaChip(text: totalDuration)
             }
 
-            HStack(spacing: 12) {
-                Button { player.play(tracks: tracks) } label: {
-                    Label("PLAY", systemImage: "play.fill")
-                        .font(.system(.caption2, weight: .bold))
-                        .tracking(2)
-                        .foregroundStyle(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(accentFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-                Button {
-                    let shuffled = tracks.shuffled()
-                    player.play(tracks: shuffled)
-                } label: {
-                    Label("SHUFFLE", systemImage: "shuffle")
-                        .font(.system(.caption2, weight: .bold))
-                        .tracking(2)
-                        .foregroundStyle(accent)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 13)
-                        .background(accent.opacity(0.15))
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
-            }
-            .labelStyle(.titleOnly)
+            PlayButtons(tracks: tracks)
             .padding(.horizontal, 20)
             .padding(.top, 4)
         }

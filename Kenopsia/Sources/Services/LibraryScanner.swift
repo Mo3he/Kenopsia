@@ -172,6 +172,7 @@ actor LibraryScanner {
             albumArtist:   meta.albumArtist ?? meta.artist ?? "",
             album:         meta.album ?? "",
             genre:         meta.genre ?? "",
+            moreGenres:    Array(meta.genres.dropFirst()),
             year:          meta.year,
             trackNumber:   meta.trackNumber,
             discNumber:    meta.discNumber,
@@ -269,7 +270,8 @@ struct MetadataReader {
         var artist: String?
         var albumArtist: String?
         var album: String?
-        var genre: String?
+        var genres: [String] = []
+        var genre: String? { genres.first }
         var year: Int?
         var trackNumber: Int?
         var discNumber: Int?
@@ -327,35 +329,37 @@ struct MetadataReader {
                 if handled { continue }
             }
             // Fall through to keySpace-specific keys
-            let keyStr = item.key as? String ?? ""
+            // FLAC tags can be written in any case.
+            let isFLAC = item.keySpace?.rawValue == "vorb"
+            let keyStr = (item.key as? String).map { isFLAC ? $0.uppercased() : $0 } ?? ""
             switch keyStr {
             // ID3 / iTunes album artist
-            case "TPE2", "\u{00A9}Art", "aART":
+            case "TPE2", "\u{00A9}Art", "aART", "ALBUMARTIST", "ALBUM ARTIST":
                 if let s = value as? String, !s.isEmpty { meta.albumArtist = s }
             // Track number (ID3 TRCK or iTunes trkn)
-            case "TRCK", "trkn":
+            case "TRCK", "trkn", "TRACKNUMBER":
                 if let s = value as? String {
                     meta.trackNumber = Int(s.split(separator: "/").first.map(String.init) ?? s)
                 } else if let n = value as? Int { meta.trackNumber = n }
             // Disc number (ID3 TPOS or iTunes disk)
-            case "TPOS", "disk":
+            case "TPOS", "disk", "DISCNUMBER":
                 if let s = value as? String {
                     meta.discNumber = Int(s.split(separator: "/").first.map(String.init) ?? s)
                 } else if let n = value as? Int { meta.discNumber = n }
             // Composer
-            case "TCOM", "\u{00A9}wrt":
+            case "TCOM", "\u{00A9}wrt", "COMPOSER":
                 if let s = value as? String, !s.isEmpty { meta.composer = s }
             // Comment
-            case "COMM", "\u{00A9}cmt":
+            case "COMM", "\u{00A9}cmt", "COMMENT", "DESCRIPTION":
                 if let s = value as? String, !s.isEmpty { meta.comment = s }
             // Genre (ID3 TCON or iTunes ©gen — do NOT use commonKeyType which is media type)
-            case "TCON", "\u{00A9}gen":
-                if let s = value as? String, !s.isEmpty { meta.genre = s }
+            case "TCON", "\u{00A9}gen", "GENRE":
+                if let s = value as? String, !s.isEmpty { meta.genres.append(s) }
             // Year
-            case "TDRC", "TYER", "\u{00A9}day":
+            case "TDRC", "TYER", "\u{00A9}day", "DATE", "YEAR":
                 if let s = value as? String { meta.year = Int(s.prefix(4)) }
             // BPM (ID3 TBPM or iTunes tmpo)
-            case "TBPM", "tmpo":
+            case "TBPM", "tmpo", "BPM":
                 if let s = value as? String, let d = Double(s) { meta.bpm = d }
                 else if let n = value as? Int { meta.bpm = Double(n) }
             // Explicit flag: iTunes "rtng" atom; 4 = explicit, 2 = clean, 0 = none

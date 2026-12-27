@@ -10,7 +10,10 @@ struct Track: Identifiable, Hashable, Codable {
     var artist: String
     var albumArtist: String
     var album: String
-    var genre: String
+    /// Changing it by hand replaces everything the song was tagged with.
+    var genre: String { didSet { if genre != oldValue { moreGenres = nil } } }
+    /// Every other genre the song is tagged with. Nil in libraries saved before 1.3 (15).
+    var moreGenres: [String]?
     var year: Int?
     var trackNumber: Int?
     var discNumber: Int?
@@ -56,6 +59,7 @@ struct Track: Identifiable, Hashable, Codable {
         albumArtist: String = "",
         album: String = "",
         genre: String = "",
+        moreGenres: [String]? = nil,
         year: Int? = nil,
         trackNumber: Int? = nil,
         discNumber: Int? = nil,
@@ -88,6 +92,7 @@ struct Track: Identifiable, Hashable, Codable {
         self.albumArtist = albumArtist
         self.album = album
         self.genre = genre
+        self.moreGenres = moreGenres
         self.year = year
         self.trackNumber = trackNumber
         self.discNumber = discNumber
@@ -124,7 +129,10 @@ extension Track {
         artist      = text(meta.artist, artist)
         albumArtist = text(meta.albumArtist, text(meta.artist, albumArtist))
         album       = text(meta.album, album)
-        genre       = text(meta.genre, genre)
+        if let first = meta.genres.first {
+            genre = first
+            moreGenres = Array(meta.genres.dropFirst())
+        }
         composer    = text(meta.composer, composer)
         comment     = text(meta.comment, comment)
         year            = meta.year ?? year

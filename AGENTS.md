@@ -27,7 +27,7 @@ Kenopsia/Sources/
   Services/       AudioEngine, PlaybackService, SourceResolver, JellyfinSource, LibraryStore, LibraryScanner,
                   AppleMusicService, ArtworkCache/FetchService, LyricsService,
                   OfflineCacheService, TagWriter, SubsonicModels, DLNABrowser,
-                  ListeningStatsStore, SongDownload, SongFeeder, ServerAddress, Lidarr
+                  ListeningStatsStore, VibePicker, SongDownload, SongFeeder, ServerAddress, Lidarr
   ViewModels/     PlayerViewModel, LibraryViewModel, SourceViewModel, SearchViewModel
   Views/          ContentView + subfolders: Library, NowPlaying, Onboarding, Search, Settings, Sources, Lidarr
 KenopsiaWidget/   Home Screen widget (now-playing)
@@ -62,6 +62,10 @@ iPhones keep the tab bar, also unfolded: on an iPhone Duo the system moves it to
 ### LibraryStore (@MainActor)
 
 Tracks are merged by `TrackURI.stableKey`. Existing stats (playCount, lastPlayedAt, isFavourited) survive rescans. Saves to `library.json` in the App Group container (`group.net.mohome.kenopsia`).
+
+### Vibe and covers
+
+`VibePicker` chooses songs from all genres of a song (`Track.allGenres`), never pads with songs that don't fit, and has no UI, so it can be tried on a real song list. A view that shows a cover must call `album.fetchMissingCover()` when it isn't stored yet: nothing else fetches it.
 
 ### Concurrency
 

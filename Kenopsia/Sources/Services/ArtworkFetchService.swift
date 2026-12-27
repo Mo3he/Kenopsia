@@ -74,8 +74,14 @@ actor ArtworkFetchService {
 
     private func serverCover(source: MusicSourceID, key: String) async -> Data? {
         let prefix = "subsonic_\(source.rawValue)_"
-        guard key.hasPrefix(prefix),
-              let adapter = await SourceResolver.shared.adapter(for: source) as? any MusicServerAdapter else { return nil }
+        guard key.hasPrefix(prefix) else { return nil }
+        // The first covers are asked for before the app has set up its servers.
+        var adapter = await SourceResolver.shared.adapter(for: source)
+        for _ in 0..<20 where adapter == nil {
+            try? await Task.sleep(for: .milliseconds(250))
+            adapter = await SourceResolver.shared.adapter(for: source)
+        }
+        guard let adapter = adapter as? any MusicServerAdapter else { return nil }
         return await adapter.coverArt(id: String(key.dropFirst(prefix.count)))
     }
 
@@ -391,6 +397,35 @@ actor ArtworkFetchService {
         } catch {
             return nil
         }
+    }
+}
+
+// MARK: - Missing covers
+/// Every screen that shows a cover asks for it here when it isn't on the device yet.
+extension Album {
+    /// The name the album's cover is kept under.
+    var coverKey: String { artworkCacheKey ?? ArtworkFetchService.generateCacheKey(artist: artist, album: title) }
+
+    @MainActor func fetchMissingCover() {
+        // A server album has its own cover, kept under the key of one of its songs.
+        let owner = artworkCacheKey.flatMap { key in
+            trackIDs.lazy.compactMap { LibraryStore.shared.tracks[$0] }.first { $0.artworkCacheKey == key }
+        }
+        Task {
+            if let owner {
+                await ArtworkFetchService.shared.fetchIfNeeded(for: owner)
+            } else {
+                await ArtworkFetchService.shared.fetchAlbumArtIfNeeded(artist: artist, album: title)
+            }
+        }
+    }
+}
+
+extension ArtworkFetchService {
+    /// For rows that only know the key.
+    @MainActor static func fetchMissingCover(forKey key: String) {
+        guard let owner = LibraryStore.shared.tracks.values.first(where: { $0.artworkCacheKey == key }) else { return }
+        Task { await shared.fetchIfNeeded(for: owner) }
     }
 }
 

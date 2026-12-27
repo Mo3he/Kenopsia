@@ -11,7 +11,7 @@ struct ScanIndex: Codable, Equatable {
     }
 
     /// Raise this when MetadataReader learns to read more, so every file is read again once.
-    static let currentVersion = 1
+    static let currentVersion = 2
     var version = Self.currentVersion
     var stamps: [String: Stamp] = [:]
 

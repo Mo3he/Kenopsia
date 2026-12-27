@@ -634,7 +634,23 @@ final class CarPlaySceneDelegate: NSObject, CPTemplateApplicationSceneDelegate {
             return item
         }
 
-        let template = CPListTemplate(title: artist.name, sections: [CPListSection(items: items)])
+        let songs = store.songs(in: albums)
+        func action(_ text: String, _ icon: String, _ play: @escaping () -> [Track]) -> CPListItem {
+            let item = CPListItem(text: text, detailText: nil)
+            item.setImage(UIImage(systemName: icon))
+            item.handler = { _, completion in
+                Task { @MainActor in
+                    PlaybackService.shared.queue.shuffleMode = .off
+                    PlaybackService.shared.replace(with: play(), startAt: 0)
+                    completion()
+                }
+            }
+            return item
+        }
+        let header = CPListSection(items: [
+            action("Play All", "play.fill") { songs }, action("Shuffle", "shuffle") { songs.shuffled() },
+        ])
+        let template = CPListTemplate(title: artist.name, sections: [header, CPListSection(items: items)])
         registerArtworkRefreshers(
             for: template,
             items: zip(albums, items).map { (albumArtworkKey(for: $0.0), $0.1) }

@@ -113,6 +113,18 @@ final class LibraryViewModel: ObservableObject {
     }
 
     // MARK: - Accessors
+    /// The artist's albums from the chosen source, newest first.
+    func albums(by artist: Artist) -> [Album] {
+        artist.albumIDs.compactMap { store.albums[$0] }
+            .filter { album in selectedSourceID.map { sid in album.trackIDs.contains { store.tracks[$0]?.source == sid } } ?? true }
+            .sorted { ($0.year ?? 0, $1.title) > ($1.year ?? 0, $0.title) }
+    }
+
+    /// Everything by the artist, album after album as on the artist's page.
+    func songs(by artist: Artist) -> [Track] {
+        store.songs(in: albums(by: artist)).filter { selectedSourceID == nil || $0.source == selectedSourceID }
+    }
+
     func track(for id: UUID) -> Track? { store.tracks[id] }
 
     // MARK: - Scanning

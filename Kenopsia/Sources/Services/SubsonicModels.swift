@@ -82,6 +82,8 @@ struct SubsonicSong: Decodable {
     let discNumber: Int?
     let year: Int?
     let genre: String?
+    /// OpenSubsonic servers list all of them here; `genre` is only the first.
+    let genres: [Name]?
     let coverArt: String?
     let duration: Int?      // seconds
     let bitRate: Int?       // kbps
@@ -94,6 +96,8 @@ struct SubsonicSong: Decodable {
     let created: String?
     let explicitStatus: String?
     let replayGain: Gain?
+
+    struct Name: Decodable { let name: String }
 
     struct Gain: Decodable {
         let trackGain: Float?
@@ -109,12 +113,14 @@ struct SubsonicSong: Decodable {
     func track(albumArtist: String?, sourceID: MusicSourceID) -> Track {
         func positive(_ number: Int?) -> Int? { number.flatMap { $0 > 0 ? $0 : nil } }
         let names = [displayAlbumArtist, albumArtist, artist]
+        let first = genre ?? genres?.first?.name ?? ""
         return Track(
             title: title,
             artist: artist ?? "",
             albumArtist: names.lazy.compactMap { $0 }.first { !$0.isEmpty } ?? "",
             album: album ?? "",
-            genre: genre ?? "",
+            genre: first,
+            moreGenres: genres?.map(\.name).filter { $0 != first },
             year: year,
             trackNumber: track,
             discNumber: discNumber,

@@ -44,7 +44,8 @@ struct SearchView: View {
                     ForEach(search.albumResults.prefix(3)) { album in
                         NavigationLink(destination: AlbumDetailView(album: album)) {
                             HStack(spacing: 12) {
-                                MiniArtworkView(cacheKey: album.artworkCacheKey)
+                                MiniArtworkView(cacheKey: album.coverKey)
+                                    .onAppear { if !ArtworkCache.shared.hasArtwork(forKey: album.coverKey) { album.fetchMissingCover() } }
                                 VStack(alignment: .leading) {
                                     Text(album.title).font(.subheadline.bold())
                                     Text(album.artist).font(.caption).foregroundStyle(.secondary)

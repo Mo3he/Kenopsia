@@ -81,7 +81,7 @@ final class LibraryStore: ObservableObject {
                     track = Track(
                         id: existingID,
                         title: track.title, artist: track.artist, albumArtist: track.albumArtist,
-                        album: track.album, genre: track.genre, year: track.year,
+                        album: track.album, genre: track.genre, moreGenres: track.moreGenres, year: track.year,
                         trackNumber: track.trackNumber, discNumber: track.discNumber,
                         composer: track.composer, comment: track.comment,
                         source: track.source, uri: track.uri, format: track.format,
@@ -115,6 +115,11 @@ final class LibraryStore: ObservableObject {
             if case .localFile(let path) = track.uri { result[path] = track }
         }
         return result
+    }
+
+    /// Every song of these albums, in order.
+    func songs(in albums: [Album]) -> [Track] {
+        albums.flatMap(\.trackIDs).compactMap { tracks[$0] }
     }
 
     func update(track: Track) {

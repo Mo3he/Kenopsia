@@ -7,32 +7,22 @@ struct LibraryVibe: Identifiable {
     let icon: String          // SF Symbol name
     let subtitle: String
     let gradient: [Color]     // two-stop gradient
-    let limit: Int
-    let matcher: (Track) -> Bool
+    /// What to say when the library has no songs for it.
+    var none = "None of your songs have a genre that fits. You can add genres with Edit Tags."
+    let songs: (_ library: [Track], _ recent: Set<UUID>) -> [Track]
 
-    func generate(from tracks: [Track]) -> [Track] {
-        var matched = tracks.filter { matcher($0) }.shuffled()
-        // If fewer than 10 matches, try tracks with missing genres but matching
-        // BPM/duration heuristics rather than purely random padding.
-        if matched.count < 10 {
-            let remaining = tracks.filter { !matcher($0) }
-            let heuristicFill: [Track]
-            switch id {
-            case "chill", "late_night":
-                // Slow tracks (BPM < 100 or duration > 4 min) are likely mellow
-                heuristicFill = remaining.filter { ($0.bpm ?? 999) < 100 || $0.durationSeconds > 240 }
-            case "energy", "party":
-                // Fast tracks (BPM > 120 or short/punchy < 4 min)
-                heuristicFill = remaining.filter { ($0.bpm ?? 0) > 120 || ($0.durationSeconds < 240 && $0.durationSeconds > 60) }
-            case "focus":
-                // Long tracks without vocals hint (instrumental heuristic: genre empty or very long)
-                heuristicFill = remaining.filter { $0.durationSeconds > 180 && $0.genre.isEmpty }
-            default:
-                heuristicFill = remaining
-            }
-            matched += heuristicFill.shuffled()
-        }
-        return Array(matched.prefix(limit))
+    /// The last mixes, so the next one brings other songs.
+    @MainActor private static var recent: [String: [Set<UUID>]] = [:]
+
+    @MainActor func generate(from tracks: [Track]) -> [Track] {
+        let last = Self.recent[id] ?? []
+        let mix = songs(tracks, last.reduce(into: []) { $0.formUnion($1) })
+        Self.recent[id] = (last + [Set(mix.map(\.id))]).suffix(3)
+        return mix
+    }
+
+    private static func mood(_ mood: Mood) -> ([Track], Set<UUID>) -> [Track] {
+        { VibePicker.mix(mood, from: $0, recent: $1) }
     }
 
     // MARK: - Catalogue
@@ -43,12 +33,7 @@ struct LibraryVibe: Identifiable {
             icon: "water.waves",
             subtitle: "Laid-back & relaxed",
             gradient: [Color(red: 0.16, green: 0.50, blue: 0.82), Color(red: 0.00, green: 0.72, blue: 0.86)],
-            limit: 40,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["ambient", "folk", "acoustic", "jazz", "blues", "soft",
-                        "mellow", "chillout", "chill", "lounge"].contains { g.contains($0) }
-            }
+            songs: mood(.chill)
         ),
         LibraryVibe(
             id: "focus",
@@ -56,12 +41,7 @@ struct LibraryVibe: Identifiable {
             icon: "brain.head.profile",
             subtitle: "Deep work",
             gradient: [Color(red: 0.34, green: 0.24, blue: 0.80), Color(red: 0.26, green: 0.38, blue: 0.94)],
-            limit: 40,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["instrumental", "classical", "post-rock", "minimal",
-                        "neoclassical", "piano", "orchestral"].contains { g.contains($0) }
-            }
+            songs: mood(.focus)
         ),
         LibraryVibe(
             id: "energy",
@@ -69,12 +49,7 @@ struct LibraryVibe: Identifiable {
             icon: "bolt.fill",
             subtitle: "Pump it up",
             gradient: [Color(red: 0.90, green: 0.18, blue: 0.08), Color(red: 1.00, green: 0.50, blue: 0.08)],
-            limit: 40,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["rock", "punk", "metal", "rap", "hip-hop", "hip hop",
-                        "drum and bass", "dnb", "hardcore", "hard"].contains { g.contains($0) }
-            }
+            songs: mood(.energy)
         ),
         LibraryVibe(
             id: "party",
@@ -82,12 +57,7 @@ struct LibraryVibe: Identifiable {
             icon: "party.popper",
             subtitle: "Get the room moving",
             gradient: [Color(red: 0.85, green: 0.08, blue: 0.58), Color(red: 0.60, green: 0.18, blue: 0.90)],
-            limit: 40,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["pop", "dance", "club", "disco", "edm", "house",
-                        "electro", "techno", "trance", "funk"].contains { g.contains($0) }
-            }
+            songs: mood(.party)
         ),
         LibraryVibe(
             id: "late_night",
@@ -95,13 +65,7 @@ struct LibraryVibe: Identifiable {
             icon: "moon.stars.fill",
             subtitle: "Dark hours, slow thoughts",
             gradient: [Color(red: 0.08, green: 0.08, blue: 0.38), Color(red: 0.22, green: 0.10, blue: 0.56)],
-            limit: 35,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["jazz", "blues", "dark", "noir", "soul",
-                        "ambient", "neo-soul"].contains { g.contains($0) }
-                    || t.durationSeconds > 300
-            }
+            songs: mood(.lateNight)
         ),
         LibraryVibe(
             id: "feel_good",
@@ -109,12 +73,7 @@ struct LibraryVibe: Identifiable {
             icon: "sun.max.fill",
             subtitle: "Sunny & uplifting",
             gradient: [Color(red: 0.96, green: 0.60, blue: 0.08), Color(red: 0.88, green: 0.34, blue: 0.08)],
-            limit: 40,
-            matcher: { t in
-                let g = t.genre.lowercased()
-                return ["indie", "soul", "r&b", "rnb", "reggae",
-                        "ska", "country", "feel good"].contains { g.contains($0) }
-            }
+            songs: mood(.feelGood)
         ),
         LibraryVibe(
             id: "favourites",
@@ -122,28 +81,26 @@ struct LibraryVibe: Identifiable {
             icon: "heart.fill",
             subtitle: "Your loved tracks",
             gradient: [Color(red: 0.84, green: 0.10, blue: 0.28), Color(red: 0.96, green: 0.20, blue: 0.56)],
-            limit: 50,
-            matcher: { $0.isFavourited }
+            none: "Songs you give a heart show up here.",
+            songs: { VibePicker.favourites(from: $0, recent: $1) }
         ),
         LibraryVibe(
             id: "rediscover",
             name: "Rediscover",
             icon: "clock.arrow.circlepath",
-            subtitle: "Tracks you've forgotten",
+            subtitle: "Old loves, long unheard",
             gradient: [Color(red: 0.40, green: 0.28, blue: 0.16), Color(red: 0.58, green: 0.46, blue: 0.32)],
-            limit: 35,
-            matcher: { $0.playCount <= 2 }
+            none: "Songs you love or often play show up here once you haven't heard them for two months.",
+            songs: { VibePicker.forgotten(from: $0, recent: $1) }
         ),
         LibraryVibe(
             id: "new_arrivals",
             name: "New Arrivals",
             icon: "sparkles",
-            subtitle: "Recently added",
+            subtitle: "Your newest albums",
             gradient: [Color(red: 0.04, green: 0.60, blue: 0.52), Color(red: 0.16, green: 0.74, blue: 0.34)],
-            limit: 40,
-            matcher: { t in
-                t.dateAdded > Calendar.current.date(byAdding: .day, value: -30, to: .now) ?? .distantPast
-            }
+            none: "Add some music first.",
+            songs: { songs, _ in VibePicker.newest(from: songs) }
         ),
         LibraryVibe(
             id: "shuffle_all",
@@ -151,8 +108,8 @@ struct LibraryVibe: Identifiable {
             icon: "shuffle",
             subtitle: "Anything goes",
             gradient: [Color(red: 0.22, green: 0.22, blue: 0.28), Color(red: 0.40, green: 0.40, blue: 0.50)],
-            limit: 50,
-            matcher: { _ in true }
+            none: "Add some music first.",
+            songs: { VibePicker.anything(from: $0, recent: $1) }
         ),
     ]
 }
@@ -199,8 +156,10 @@ struct VibeView: View {
 
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(LibraryVibe.all) { vibe in
-                            VibeCard(vibe: vibe, isActive: activeVibeID == vibe.id)
-                                .onTapGesture { selectVibe(vibe) }
+                            Button { selectVibe(vibe) } label: {
+                                VibeCard(vibe: vibe, isActive: activeVibeID == vibe.id)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -222,7 +181,7 @@ struct VibeView: View {
         .tint(accent)
         .sheet(isPresented: $showingPlaylist) {
             if let vibe = LibraryVibe.all.first(where: { $0.id == activeVibeID }) {
-                VibePlaylistSheet(vibe: vibe, tracks: generatedTracks)
+                VibePlaylistSheet(vibe: vibe, tracks: generatedTracks) { selectVibe(vibe) }
                     .environmentObject(player)
             }
         }
@@ -230,10 +189,9 @@ struct VibeView: View {
 
     private func selectVibe(_ vibe: LibraryVibe) {
         let generated = vibe.generate(from: Array(library.tracks))
-        guard !generated.isEmpty else { return }
         activeVibeID = vibe.id
         generatedTracks = generated
-        player.play(tracks: generated)
+        if !generated.isEmpty { player.play(tracks: generated) }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         showingPlaylist = true
     }
@@ -302,6 +260,7 @@ struct VibeCard: View {
 struct VibePlaylistSheet: View {
     let vibe: LibraryVibe
     let tracks: [Track]
+    let newMix: () -> Void
     @EnvironmentObject var player: PlayerViewModel
     @Environment(\.dismiss) var dismiss
 
@@ -332,12 +291,27 @@ struct VibePlaylistSheet: View {
                         .font(.system(size: 12, weight: .bold))
                         .tracking(1.5)
                         .foregroundStyle(.primary)
-                    Text("\(tracks.count) TRACKS")
+                    Text("\(tracks.count) TRACK\(tracks.count == 1 ? "" : "S")")
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(1)
                         .foregroundStyle(.primary.opacity(0.38))
                 }
                 Spacer()
+                if !tracks.isEmpty, vibe.id != "new_arrivals" {
+                    Button(action: newMix) {
+                        Label("New Mix", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.system(.caption, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Color.primary.opacity(0.07))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Plays other songs for this vibe")
+                }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .bold))
@@ -347,6 +321,7 @@ struct VibePlaylistSheet: View {
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Close")
             }
             .padding(.horizontal, 20)
             .padding(.top, 16)
@@ -365,6 +340,11 @@ struct VibePlaylistSheet: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .overlay {
+                if tracks.isEmpty {
+                    ContentUnavailableView("Nothing Here Yet", systemImage: vibe.icon, description: Text(vibe.none))
+                }
+            }
         }
         .background(Color.kBackground.ignoresSafeArea())
         .presentationDetents([.medium, .large])

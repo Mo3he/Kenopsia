@@ -152,6 +152,7 @@ struct MiniArtworkView: View {
     private func loadArtwork() {
         guard let key = cacheKey else { artworkImage = nil; return }
         artworkImage = ArtworkCache.shared.thumbnailImage(forKey: key)
+        if artworkImage == nil { ArtworkFetchService.fetchMissingCover(forKey: key) }
     }
 }
 

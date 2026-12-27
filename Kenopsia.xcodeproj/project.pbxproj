@@ -13,6 +13,7 @@
 		04A2B136FF15EFEFDAA68F03 /* RemoteFileFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A67097B5F4B5C0CCAD2C95 /* RemoteFileFetcher.swift */; };
 		0A71F7348464266389240DE0 /* Lidarr.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88CD7A3404CCBD9F79532383 /* Lidarr.swift */; };
 		0D2E3DEB233DE759354B3C0F /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05D77E6BAAB5D2C1D3EABBA /* ContentView.swift */; };
+		0D3C4BE79E4F133E8CD346D7 /* VibePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34E3A681DDA8989E13098502 /* VibePicker.swift */; };
 		101F711DFFAC009644E4544D /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A82B5EFAC938D8AA31257572 /* Theme.swift */; };
 		105026E1F08537C5A4E8ED00 /* PlayerState.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A941EF5A64D8C910F8A2E7 /* PlayerState.swift */; };
 		11044E394C7932489117D0BC /* KenopsiaWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3C957D8F7FB2151F0A63233 /* KenopsiaWatchApp.swift */; };
@@ -152,6 +153,7 @@
 		EEA7B110064948F531D8F7C3 /* ChromecastService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63D275DF37C87307C844F0A1 /* ChromecastService.swift */; };
 		F01099C71900681FAD1D5554 /* cylinders_05.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = D4E7718B2C7DDEF58AF3FDE9 /* cylinders_05.mp3 */; };
 		F07045228E4CAB6098A081FF /* artist_kai_engel.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 93D33E1B3C567916FA796796 /* artist_kai_engel.jpg */; };
+		F15C2BC7B6365C8DBD5C624F /* VibeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3381B9656F4648205A29433 /* VibeTests.swift */; };
 		F1D32BED55078034ECE49FD2 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29EE131D50110B0FD2D313BA /* OnboardingView.swift */; };
 		F284F08C07BBF523D6AE41FC /* Playlist.swift in Sources */ = {isa = PBXBuildFile; fileRef = C483B308368A4B7A14DE73B1 /* Playlist.swift */; };
 		F39D349FD59821C2D2A72B11 /* WatchLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61E7BF15BA982197045F9139 /* WatchLibraryTests.swift */; };
@@ -255,6 +257,7 @@
 		306B439739768DF02394C46C /* GoogleCastCoreResources.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = GoogleCastCoreResources.bundle; sourceTree = "<group>"; };
 		308EFA554AF2B33BB9564B2A /* SpectrumView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectrumView.swift; sourceTree = "<group>"; };
 		30B7F83873306258402DEDA6 /* LyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsView.swift; sourceTree = "<group>"; };
+		34E3A681DDA8989E13098502 /* VibePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibePicker.swift; sourceTree = "<group>"; };
 		3503178B23E6CED16A1F51F5 /* virtual_mara.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = virtual_mara.jpg; sourceTree = "<group>"; };
 		36D990598A3A601CDACE12FE /* QueueAndPlaylistTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueAndPlaylistTests.swift; sourceTree = "<group>"; };
 		37C01BCA48A79C914A9EA317 /* vicious_04.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = vicious_04.mp3; sourceTree = "<group>"; };
@@ -353,6 +356,7 @@
 		CC95FC7A8684282ECF41E626 /* MaterialDialogs.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = MaterialDialogs.bundle; sourceTree = "<group>"; };
 		CF67D77FD4C6A95CD20ECA8D /* MiniPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerView.swift; sourceTree = "<group>"; };
 		CFAC1B02CA84D7888CE52B39 /* idea_04.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = idea_04.mp3; sourceTree = "<group>"; };
+		D3381B9656F4648205A29433 /* VibeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VibeTests.swift; sourceTree = "<group>"; };
 		D3C957D8F7FB2151F0A63233 /* KenopsiaWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KenopsiaWatchApp.swift; sourceTree = "<group>"; };
 		D4E7718B2C7DDEF58AF3FDE9 /* cylinders_05.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = cylinders_05.mp3; sourceTree = "<group>"; };
 		D5AFC544108510FEFA28EA83 /* ServerAddress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerAddress.swift; sourceTree = "<group>"; };
@@ -773,6 +777,7 @@
 				603580659D935565EFF1F4BE /* SpectrumMeter.swift */,
 				D601164BD3EE0735B9034DE0 /* SubsonicModels.swift */,
 				7B71DAFCF15B48F13B22EA2D /* TagWriter.swift */,
+				34E3A681DDA8989E13098502 /* VibePicker.swift */,
 				5F696B5BCFE7E07DDF6B4DFB /* WatchConnectivityService.swift */,
 				0E4AEA0E9E7073AF7F52A8F2 /* WatchLibrary.swift */,
 				B0525650EB2F3CD795D29975 /* WikimediaPhotos.swift */,
@@ -830,6 +835,7 @@
 				36D990598A3A601CDACE12FE /* QueueAndPlaylistTests.swift */,
 				EB451A86C7C00F5A7022B7E7 /* SmartPlaylistEvaluatorTests.swift */,
 				85FB7A5F768D293773A63BDE /* SongDownloadTests.swift */,
+				D3381B9656F4648205A29433 /* VibeTests.swift */,
 				61E7BF15BA982197045F9139 /* WatchLibraryTests.swift */,
 			);
 			path = KenopsiaTests;
@@ -1158,6 +1164,7 @@
 				A441DF25E463BA6A8034C8F6 /* TagWriter.swift in Sources */,
 				101F711DFFAC009644E4544D /* Theme.swift in Sources */,
 				F97793A8B1968E83038B5A79 /* Track.swift in Sources */,
+				0D3C4BE79E4F133E8CD346D7 /* VibePicker.swift in Sources */,
 				CE9551C97BE2EFE4137EFCB6 /* VibeView.swift in Sources */,
 				773477F014E0B5057D46908B /* WatchConnectivityService.swift in Sources */,
 				8528A1144AA95B982E6B8041 /* WatchLibrary.swift in Sources */,
@@ -1186,6 +1193,7 @@
 				1EB650CCE3792386CB09E077 /* QueueAndPlaylistTests.swift in Sources */,
 				3057FC286219BFDE8591CDC6 /* SmartPlaylistEvaluatorTests.swift in Sources */,
 				01E39A726F5CD88D70B54E22 /* SongDownloadTests.swift in Sources */,
+				F15C2BC7B6365C8DBD5C624F /* VibeTests.swift in Sources */,
 				F39D349FD59821C2D2A72B11 /* WatchLibraryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
