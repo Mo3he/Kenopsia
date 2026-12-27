@@ -33,17 +33,28 @@ final class VibeTests: XCTestCase {
         let library = [song("soft", "Rock", "Soft Rock", "Folk"), song("loud", "Rock", "Heavy Metal"), song("plain", "Rock"),
                        song("house", "Electronic", "House"), song("jazz", "Jazz", "Hard Bop"), song("reggae", "Reggae"),
                        song("trip", "Electronic", "Trip Hop"), song("none")]
-        XCTAssertEqual(titles(.energy, library), ["loud"])
+        XCTAssertTrue(titles(.energy, library).isSuperset(of: ["loud", "plain"]))
+        XCTAssertTrue(titles(.energy, library).isDisjoint(with: ["soft", "jazz", "trip", "reggae"]))
         XCTAssertEqual(titles(.party, library), ["house"])
         XCTAssertEqual(titles(.focus, library), ["jazz"])
         XCTAssertEqual(titles(.feelGood, library), ["reggae", "house"])
         XCTAssertTrue(titles(.chill, library).isSuperset(of: ["soft", "jazz"]))
         XCTAssertTrue(titles(.lateNight, library).isSuperset(of: ["trip", "jazz"]))
         for mood in Mood.allCases {
-            XCTAssertTrue(titles(mood, library).isDisjoint(with: ["none", "plain"]), "\(mood) was filled up")
+            XCTAssertTrue(titles(mood, library).isDisjoint(with: ["none"]), "\(mood) was filled up")
             XCTAssertEqual(VibePicker.mix(mood, from: []), [])
         }
         XCTAssertTrue(titles(.chill, library).isDisjoint(with: ["loud", "house"]))
+    }
+
+    /// Plain "Rock" and "Pop" are a mix when there is nothing better, and stay out when there is.
+    func testWideGenresAreOnlyForSmallLibraries() {
+        let rock = (0..<30).map { song("rock \($0)", "Rock") }, pop = (0..<30).map { song("pop \($0)", "Pop") }
+        XCTAssertGreaterThanOrEqual(VibePicker.mix(.energy, from: rock).count, 20)
+        XCTAssertGreaterThanOrEqual(VibePicker.mix(.party, from: pop).count, 20)
+        XCTAssertGreaterThanOrEqual(VibePicker.mix(.feelGood, from: pop).count, 20)
+        let metal = (0..<100).map { song("metal \($0)", "Heavy Metal") }
+        XCTAssertTrue(titles(.energy, rock + metal).allSatisfy { $0.hasPrefix("metal") })
     }
 
     func testUnclearSongsTakeAfterTheirAlbumOrArtist() {

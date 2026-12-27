@@ -167,8 +167,8 @@ enum Mood: String, CaseIterable {
         switch self {
         case .chill:     return ramp(feel.energy, none: 0.48, full: 0.22) * ramp(feel.bright, none: 0.25, full: 0.45)
         case .focus:     return ramp(feel.wordless, none: 0.52, full: 0.80) * ramp(feel.energy, none: 0.60, full: 0.35)
-        case .energy:    return ramp(feel.energy, none: 0.68, full: 0.92)
-        case .party:     return ramp(feel.dance, none: 0.60, full: 0.85) * ramp(feel.energy, none: 0.45, full: 0.65)
+        case .energy:    return ramp(feel.energy, none: 0.58, full: 0.92)
+        case .party:     return ramp(feel.dance, none: 0.45, full: 0.85) * ramp(feel.energy, none: 0.30, full: 0.65)
                              * ramp(feel.bright, none: 0.35, full: 0.65)
         case .lateNight: return ramp(feel.energy, none: 0.48, full: 0.25) * ramp(feel.bright, none: 0.60, full: 0.42)
         case .feelGood:  return ramp(feel.bright, none: 0.62, full: 0.82) * ramp(feel.energy, none: 0.30, full: 0.45)
@@ -190,7 +190,9 @@ enum VibePicker {
             let fit = mood.fit(feel)
             return fit > 0.15 ? (track, fit * fit) : nil
         }
-        return spread(choose(scored, recent: recent, limit: limit, now: now))
+        // Songs that only fit a little, such as plain "Rock" for energy, are for small libraries.
+        let good = scored.filter { $0.1 > 0.3 * 0.3 }
+        return spread(choose(good.count >= limit * 2 ? good : scored, recent: recent, limit: limit, now: now))
     }
 
     static func favourites(from tracks: [Track], recent: Set<UUID> = [], limit: Int = 50, now: Date = .now) -> [Track] {
