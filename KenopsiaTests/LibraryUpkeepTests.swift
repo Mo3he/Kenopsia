@@ -361,7 +361,7 @@ final class ShortcutTests: XCTestCase {
 
 // MARK: - Test audio
 enum TestAudio {
-    /// A quiet 220 Hz tone as a 16-bit mono WAV file.
+    /// A 220 Hz tone, too soft to hear when tests play it on a Mac, as a 16-bit mono WAV file.
     static func wav(seconds: Int, rate: Int = 44_100) -> Data {
         var data = Data()
         func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
@@ -369,7 +369,7 @@ enum TestAudio {
         data.append(Data("RIFF".utf8)); add(UInt32(36 + bytes)); data.append(Data("WAVEfmt ".utf8))
         add(UInt32(16)); add(UInt16(1)); add(UInt16(1)); add(UInt32(rate)); add(UInt32(rate * 2)); add(UInt16(2)); add(UInt16(16))
         data.append(Data("data".utf8)); add(UInt32(bytes))
-        for i in 0..<(seconds * rate) { add(Int16(sin(Double(i) * 2 * .pi * 220 / Double(rate)) * 3000)) }
+        for i in 0..<(seconds * rate) { add(Int16(sin(Double(i) * 2 * .pi * 220 / Double(rate)) * 20)) }
         return data
     }
 }

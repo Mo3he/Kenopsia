@@ -366,7 +366,7 @@ struct AlbumListView: View {
         @ViewBuilder cell: @escaping (Album) -> Cell
     ) -> some View {
         AlphaSections(sections: sections, showsLetters: layout == .list || lettersFillRows(sections)) { album in
-            NavigationLink(destination: AlbumDetailView(album: album)) { cell(album) }
+            NavigationLink(destination: AlbumDetailView(album: album)) { cell(album).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
         }
     }
@@ -570,7 +570,7 @@ struct ArtistListView: View {
         @ViewBuilder cell: @escaping (Artist) -> Cell
     ) -> some View {
         AlphaSections(sections: sections, showsLetters: layout == .list || lettersFillRows(sections)) { artist in
-            NavigationLink(destination: ArtistDetailView(artist: artist)) { cell(artist) }
+            NavigationLink(destination: ArtistDetailView(artist: artist)) { cell(artist).contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button("Play", systemImage: "play") { player.play(tracks: library.songs(by: artist)) }
@@ -973,7 +973,7 @@ struct TrackListView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(Color.kBackground)   // the songs scroll under it
     }
 
     private var selectionActionBar: some View {
