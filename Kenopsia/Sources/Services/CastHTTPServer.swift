@@ -3,12 +3,9 @@ import Foundation
 import Network
 
 // MARK: - CastHTTPServer
-/// Minimal HTTP/1.1 server that serves a single local audio file over the local
-/// network so a Chromecast receiver (which requires a reachable URL) can pull the
-/// audio directly from this device.
-///
-/// Only one file is registered at a time; the Chromecast buffers the content
-/// itself, so there is no need to support concurrent multi-file serving.
+/// Minimal HTTP/1.1 server that serves songs and covers that are only on this device over
+/// the local network, so a Chromecast receiver (which requires a reachable URL) can fetch them.
+/// Only what was registered can be fetched.
 ///
 /// The server binds on all interfaces at a fixed port (9087). The Chromecast and
 /// the iPhone must be on the same Wi-Fi network for the URL to be reachable.
@@ -23,8 +20,8 @@ actor CastHTTPServer {
     // MARK: - State
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
-    /// The single file currently being served: (URL path component, file URL on disk).
-    private var servedFile: (path: String, fileURL: URL, mimeType: String)?
+    /// What can be fetched, by path.
+    private var servedFiles: [String: (fileURL: URL, mimeType: String)] = [:]
 
     // MARK: - Lifecycle
 
@@ -35,8 +32,20 @@ actor CastHTTPServer {
         l.newConnectionHandler = { [weak self] connection in
             Task { await self?.accept(connection) }
         }
+        // iOS closes it while the app sleeps. The next song then opens a new one.
+        l.stateUpdateHandler = { [weak self, weak l] state in
+            switch state {
+            case .failed, .waiting: Task { if let l { await self?.drop(l) } }
+            default: break
+            }
+        }
         l.start(queue: .global(qos: .userInitiated))
         listener = l
+    }
+
+    private func drop(_ old: NWListener) {
+        old.cancel()
+        if listener === old { listener = nil }
     }
 
     func stop() {
@@ -44,25 +53,18 @@ actor CastHTTPServer {
         listener = nil
         connections.values.forEach { $0.cancel() }
         connections.removeAll()
-        servedFile = nil
+        servedFiles = [:]
     }
 
     // MARK: - File registration
 
-    /// Registers `fileURL` for serving and returns the HTTP URL the Chromecast should
-    /// use to fetch it. Returns nil if the device's local IPv4 address is unavailable
-    /// (e.g. not connected to Wi-Fi).
-    func register(fileURL: URL, trackID: UUID, format: AudioFormat) -> URL? {
-        guard let ip = localIPv4Address() else {
-            print("[CastHTTP] register() FAILED - could not determine local IPv4 address")
-            return nil
-        }
-        let ext = format.fileExtension
-        let path = "/cast/\(trackID.uuidString).\(ext)"
-        servedFile = (path: path, fileURL: fileURL, mimeType: format.mimeType)
-        let url = URL(string: "http://\(ip):\(port)\(path)")!
-        print("[CastHTTP] Registered file. Serving at: \(url)")
-        return url
+    /// Makes a file available under `name` and returns the address for the speaker. Returns
+    /// nil if the phone has no address on the network (e.g. not connected to Wi-Fi).
+    func register(_ fileURL: URL, name: String, mimeType: String) -> URL? {
+        guard let ip = localIPv4Address() else { return nil }
+        let path = "/cast/\(name)"
+        servedFiles[path] = (fileURL, mimeType)
+        return URL(string: "http://\(ip):\(port)\(path)")
     }
 
     // MARK: - Connection handling
@@ -121,10 +123,7 @@ actor CastHTTPServer {
             }
         }
 
-        print("[CastHTTP] \(method) \(requestPath) rangeStart=\(rangeStart?.description ?? "none")")
-
-        guard let (servedPath, fileURL, mimeType) = servedFile, requestPath == servedPath else {
-            print("[CastHTTP] 404 for \(requestPath) (serving: \(servedFile?.path ?? "nothing"))")
+        guard let (fileURL, mimeType) = servedFiles[requestPath] else {
             send(status: 404, headers: [], body: nil, on: connection, id: id)
             return
         }

@@ -8,4 +8,5 @@ enum PLog {
     static let service    = Logger(subsystem: "net.mohome.kenopsia", category: "PlaybackService")
     static let scheduler  = Logger(subsystem: "net.mohome.kenopsia", category: "Scheduler")
     static let stall      = Logger(subsystem: "net.mohome.kenopsia", category: "StallDetector")
+    static let cast       = Logger(subsystem: "net.mohome.kenopsia", category: "Cast")
 }

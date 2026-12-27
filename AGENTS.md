@@ -27,7 +27,7 @@ Kenopsia/Sources/
   Services/       AudioEngine, PlaybackService, SourceResolver, JellyfinSource, LibraryStore, LibraryScanner,
                   AppleMusicService, ArtworkCache/FetchService, LyricsService,
                   OfflineCacheService, TagWriter, SubsonicModels, DLNABrowser,
-                  ListeningStatsStore, VibePicker, SongDownload, SongFeeder, ServerAddress, Lidarr
+                  ListeningStatsStore, VibePicker, SongDownload, SongFeeder, ServerAddress, Lidarr, CastSpeaker
   ViewModels/     PlayerViewModel, LibraryViewModel, SourceViewModel, SearchViewModel
   Views/          ContentView + subfolders: Library, NowPlaying, Onboarding, Search, Settings, Sources, Lidarr
 KenopsiaWidget/   Home Screen widget (now-playing)
@@ -46,6 +46,10 @@ ROADMAP.md        Feature backlog with implementation notes
 | `.appleMusicID` | `ApplicationMusicPlayer.shared` — MusicKit, handles DRM |
 
 Songs that aren't on the device play while they download: `SongDownload` writes the file and can fetch a part further on first, `SongReader` decodes it with a read that waits for the bytes, and `SongFeeder` gives the sound to the engine's player and pauses it when the download can't keep up. Always stop a player through `AudioEngine`, so its feeder is dropped too. The next song starts downloading once the current one is complete.
+
+### Google Cast
+
+A speaker gets the current song and the next ones (`CastSpeaker`, `CastPlan`), and moves on by itself, because iOS puts the app to sleep while nothing plays on the phone. `PlaybackService` follows it through `CastEvent`; never guess the end of a song from its position, which jumps to 0. Addresses come from `SourceResolver.castURL`: the server's own when possible, else `CastHTTPServer` on the phone. `CastTests` use a pretend speaker.
 
 ### Source adapter pattern
 

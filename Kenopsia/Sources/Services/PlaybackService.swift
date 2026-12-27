@@ -59,6 +59,12 @@ final class PlaybackService: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var currentPathIsStream = false
     private var currentPathIsCast = false
+    private let speaker: any CastSpeaker
+    /// What the speaker has. Empty until it has taken the current song.
+    private var castPlan = CastPlan()
+    private var castQueueTask: Task<Void, Never>?
+    /// The speaker couldn't fetch the current song itself, so the phone passes it on.
+    private var isCastingViaPhone = false
     private var settingsObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
@@ -122,8 +128,10 @@ final class PlaybackService: ObservableObject {
         artworkCache: ArtworkCache = ArtworkCache.shared,
         lyricsService: LyricsService = LyricsService(),
         statsStore: ListeningStatsStore? = nil,
-        eqStore: EQPresetStore = .shared
+        eqStore: EQPresetStore = .shared,
+        speaker: (any CastSpeaker)? = nil
     ) {
+        self.speaker = speaker ?? ChromecastService.shared
         self.engine = engine
         self.sourceResolver = sourceResolver
         self.artworkCache = artworkCache
@@ -204,6 +212,7 @@ final class PlaybackService: ObservableObject {
             .sink { [weak self] _ in
                 self?.writeStateToAppGroupNow()
                 self?.refreshStagedTrack()
+                self?.refreshCastQueue()
             }
             .store(in: &cancellables)
 
@@ -223,7 +232,8 @@ final class PlaybackService: ObservableObject {
         restoreQueue()
 
         // React to Chromecast session lifecycle: auto-cast on connect, pause on the phone on disconnect.
-        ChromecastService.shared.$isCasting
+        self.speaker.onEvent = { [weak self] in self?.handle($0) }
+        self.speaker.isCastingPublisher
             .receive(on: DispatchQueue.main)
             .removeDuplicates()
             .dropFirst()   // ignore the initial false emitted at subscription time
@@ -233,7 +243,7 @@ final class PlaybackService: ObservableObject {
                     self.handleCastSessionStarted()
                 } else {
                     // Capture position before ChromecastService resets it to 0.
-                    let lastPos = ChromecastService.shared.castPositionSeconds
+                    let lastPos = self.speaker.castPositionSeconds
                     self.handleCastSessionEnded(resumeFrom: lastPos)
                 }
             }
@@ -250,10 +260,12 @@ final class PlaybackService: ObservableObject {
         stallTickCount = 0
         lastObservedPosition = -1
         crossfadeTriggeredForCurrentTrack = false
+        castPlan = CastPlan()
+        castQueueTask?.cancel()
         playTask?.cancel()
         // Re-check isCasting so non-DRM tracks route to Cast even after an Apple Music
         // track played locally (which temporarily sets currentPathIsCast = false).
-        if currentPathIsCast || ChromecastService.shared.isCasting {
+        if currentPathIsCast || speaker.isCasting {
             currentPathIsCast = true
             playTask = Task { await self.castCurrentTrack(track: track, startAt: seconds) }
         } else {
@@ -268,7 +280,7 @@ final class PlaybackService: ObservableObject {
             isResolving = false
             needsFullStart = true
         } else if currentPathIsCast {
-            ChromecastService.shared.pause()
+            speaker.pause()
         } else if currentPathIsAppleMusic {
             musicPlayer.pause()
         } else if currentPathIsStream {
@@ -292,8 +304,10 @@ final class PlaybackService: ObservableObject {
         stopStreamPlayer()
         stopMusicPlayer()
         if currentPathIsCast {
-            ChromecastService.shared.stop()
+            speaker.stop()
             currentPathIsCast = false
+            castPlan = CastPlan()
+            castQueueTask?.cancel()
             Task { await CastHTTPServer.shared.stop() }
         }
         stopPositionTimer()
@@ -348,6 +362,7 @@ final class PlaybackService: ObservableObject {
             break
         }
         if waitedForSong, timer != .endOfSong { refreshStagedTrack() }
+        refreshCastQueue()
     }
 
     /// Turns the sound down over a few seconds, then pauses.
@@ -390,7 +405,7 @@ final class PlaybackService: ObservableObject {
 
     func seek(to seconds: Double) {
         if currentPathIsCast {
-            ChromecastService.shared.seek(to: seconds)
+            speaker.seek(to: seconds)
             state.positionSeconds = seconds
             updateNowPlayingPlaybackRate(state.status == .playing ? 1 : 0)
             return
@@ -427,7 +442,7 @@ final class PlaybackService: ObservableObject {
     func setVolume(_ volume: Float) {
         let clamped = max(0, min(1, volume))
         if currentPathIsCast {
-            ChromecastService.shared.setVolume(clamped)
+            speaker.setVolume(clamped)
             state.volume = clamped
             return
         }
@@ -1072,8 +1087,14 @@ final class PlaybackService: ObservableObject {
         stopStreamPlayer()
         stopMusicPlayer()
         currentPathIsCast = true
+        var resumeAt = state.positionSeconds
+        // The speaker went on by itself while the app was closed: carry on from there.
+        if let id = speaker.playingKey.flatMap(CastSong.trackID),
+           let index = ([queue.currentIndex] + queue.upcomingIndices).first(where: { queue.tracks.indices.contains($0) && queue.tracks[$0].id == id }) {
+            queue.currentIndex = index
+            resumeAt = speaker.castPositionSeconds
+        }
         guard let track = queue.currentTrack else { return }
-        let resumeAt = state.positionSeconds
         playGeneration += 1
         playTask?.cancel()
         playTask = Task { await self.castCurrentTrack(track: track, startAt: resumeAt) }
@@ -1085,6 +1106,8 @@ final class PlaybackService: ObservableObject {
     private func handleCastSessionEnded(resumeFrom seconds: Double) {
         guard currentPathIsCast else { return }
         currentPathIsCast = false
+        castPlan = CastPlan()
+        castQueueTask?.cancel()
         Task { await CastHTTPServer.shared.stop() }
         playGeneration += 1
         playTask?.cancel()
@@ -1099,73 +1122,185 @@ final class PlaybackService: ObservableObject {
         writeStateToAppGroupNow()
     }
 
-    /// Resolves the stream URL for `track` and loads it onto the Chromecast receiver.
-    /// For local files, starts the CastHTTPServer and registers the file so the
-    /// Chromecast can pull it over the local network. Apple Music tracks (DRM) are
-    /// unsupported and result in a stopped state.
-    private func castCurrentTrack(track: Track, startAt seconds: Double = 0) async {
-        print("[Cast] castCurrentTrack: '\(track.title)' at \(seconds)s")
+    /// Starts the song on the speaker, and gives it the songs that follow. Apple Music songs
+    /// (DRM) can't be cast and play on the phone instead.
+    private func castCurrentTrack(track: Track, startAt seconds: Double = 0, viaPhone: Bool = false) async {
         state.status = .buffering
+        playbackError = nil
+        needsFullStart = false
+        castPlan = CastPlan()
+        isCastingViaPhone = viaPhone
+        let generation = playGeneration
 
-        // Apple Music tracks are DRM-protected and cannot be streamed to Chromecast.
-        // Fall back to local Apple Music playback for this track.
         if case .appleMusicID = track.uri {
-            print("[Cast] Track is Apple Music DRM — falling back to local Apple Music")
             currentPathIsCast = false
             await resolveAndPlay(track: track, startAt: seconds)
             return
         }
 
         do {
-            let url = try await sourceResolver.localURL(for: track)
-            print("[Cast] Resolved URL: \(url)")
+            let song = try await castSong(for: track, viaPhone: viaPhone, isNow: true)
             guard !Task.isCancelled else { return }
-
-            let castURL: URL
-            if url.isFileURL {
-                await CastHTTPServer.shared.start()
-                guard let httpURL = await CastHTTPServer.shared.register(
-                    fileURL: url,
-                    trackID: track.id,
-                    format: track.format
-                ) else {
-                    print("[Cast] HTTP server register returned nil (no local IP?)")
-                    state.status = .stopped; return
-                }
-                castURL = httpURL
-            } else {
-                castURL = url
-            }
-
-            guard !Task.isCancelled else { return }
-
-            let castSucceeded = ChromecastService.shared.cast(track: track, streamURL: castURL, startAt: seconds)
-
-            guard castSucceeded else {
-                print("[Cast] cast() returned false — remoteClient nil. Falling back to local.")
-                // remoteClient wasn't ready yet; fall back to local playback.
+            guard speaker.load(song, startAt: seconds) else {
+                // The connection wasn't ready yet; fall back to local playback.
                 currentPathIsCast = false
                 Task { await CastHTTPServer.shared.stop() }
                 await resolveAndPlay(track: track, startAt: seconds)
                 return
             }
-
-            print("[Cast] Cast started successfully")
-            state.status = .playing
-            playingTrackID = track.id
-            state.currentTrackID = track.id
-            state.durationSeconds = track.durationSeconds
-            state.positionSeconds = seconds
-            state.nowPlayingTitle = track.title
-            state.nowPlayingArtist = track.artist
-            state.nowPlayingAlbum = track.album
-            state.nowPlayingArtworkCacheKey = track.artworkCacheKey
-                ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
-            updateNowPlayingInfo(track: track)
+            castPlan = CastPlan(song)
+            showCast(track, at: seconds)
             startPositionTimer()
-            loadLyrics(for: track)
+            refreshCastQueue()
         } catch {
-            state.status = .stopped
+            guard !Task.isCancelled, generation == playGeneration else { return }
+            failPlayback(SourceError.message(for: error))
+        }
+    }
+
+    private func showCast(_ track: Track, at seconds: Double) {
+        playbackError = nil
+        needsFullStart = false
+        state.status = .playing
+        playingTrackID = track.id
+        state.currentTrackID = track.id
+        state.durationSeconds = track.durationSeconds
+        state.positionSeconds = seconds
+        state.nowPlayingTitle = track.title
+        state.nowPlayingArtist = track.artist
+        state.nowPlayingAlbum = track.album
+        state.nowPlayingArtworkCacheKey = track.artworkCacheKey
+            ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
+        updateNowPlayingInfo(track: track)
+        loadLyrics(for: track)
+    }
+
+    /// Finds addresses the speaker can fetch the song and its cover from.
+    private func castSong(for track: Track, viaPhone: Bool = false, isNow: Bool = false) async throws -> CastSong {
+        var url = viaPhone ? try await playableFile(for: track) : try await sourceResolver.castURL(for: track)
+        if url.isFileURL {
+            await CastHTTPServer.shared.start()
+            guard let address = await CastHTTPServer.shared.register(
+                url, name: "\(track.id.uuidString).\(track.format.fileExtension)", mimeType: track.format.mimeType
+            ) else { throw SourceError.networkUnavailable }
+            url = address
+        }
+        // The phone's own picture is the one people see in the app, but later on the phone may be asleep.
+        let fromServer = await sourceResolver.castCoverURL(for: track)
+        var cover = fromServer
+        let key = track.artworkCacheKey ?? ArtworkFetchService.generateCacheKey(artist: track.artist, album: track.album)
+        if isNow || fromServer == nil, let file = artworkCache.file(forKey: key) {
+            await CastHTTPServer.shared.start()
+            // A new name for every song, or the display shows an old picture after a change.
+            cover = await CastHTTPServer.shared.register(file, name: "\(UUID().uuidString).jpg", mimeType: "image/jpeg") ?? fromServer
+        }
+        return CastSong(track: track, url: url, cover: cover)
+    }
+
+    /// The songs the speaker should have ready, so it can go on while the phone sleeps.
+    private func songsToCastNext() -> [Track] {
+        guard sleepTimer != .endOfSong else { return [] }
+        // The phone may be asleep when the sleep timer ends, so give no songs for after it.
+        let end: Double = if case .at(let date) = sleepTimer { date.timeIntervalSinceNow } else { .infinity }
+        var start = max(0, state.durationSeconds - state.positionSeconds)
+        var fromPhone = 0, fromCloud = 0
+        var songs: [Track] = []
+        for track in queue.tracksAhead(50) where start < end {
+            switch track.uri {
+            case .appleMusicID: return songs
+            case .webRadio: return songs + [track]     // never ends
+            // Only there while the phone is awake.
+            case .localFile: fromPhone += 1
+            // Their addresses stop working after a while.
+            case .cloudFile: fromCloud += 1
+            case .subsonicID, .dlnaURL, .remoteURL: break
+            }
+            guard fromPhone <= 3, fromCloud <= 10 else { return songs }
+            songs.append(track)
+            start += track.durationSeconds
+        }
+        return songs
+    }
+
+    /// Tells the speaker what comes next, after a song, the queue or the sleep timer has changed.
+    private func refreshCastQueue() {
+        castQueueTask?.cancel()
+        guard currentPathIsCast, !castPlan.isEmpty else { return }
+        castQueueTask = Task {
+            let backgroundTime = BackgroundTime(name: "Next songs for the speaker")
+            defer { backgroundTime.end() }
+            let wanted = songsToCastNext()
+            let same = castPlan.matching(wanted.map(\.id))
+            guard same < wanted.count || same < castPlan.upcoming.count else { return }
+            var songs: [CastSong] = []
+            for track in wanted.dropFirst(same) {
+                guard let song = try? await castSong(for: track) else { break }
+                guard !Task.isCancelled else { return }
+                songs.append(song)
+            }
+            let count = castPlan.position + 1 + same
+            for _ in 0..<20 {
+                if speaker.keep(count, thenAdd: songs) {
+                    castPlan.keep(count, thenAdd: songs)
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+            }
+            PLog.cast.warning("the speaker didn't take the next songs")
+        }
+    }
+
+    private func handle(_ event: CastEvent) {
+        // While another song is on its way, the speaker still talks about the one before.
+        guard currentPathIsCast, !castPlan.isEmpty, state.status != .stopped else { return }
+        switch event {
+        case .song(let key):
+            guard let steps = castPlan.move(to: key), steps != 0 else { return }
+            for _ in 0..<abs(steps) {
+                if steps > 0 {
+                    if let track = queue.currentTrack { statsStore.record(played: track) }
+                    queue.moveToNext()
+                } else {
+                    queue.moveToPrevious()
+                }
+            }
+            let id = CastSong.trackID(inKey: key)
+            if queue.currentTrack?.id != id {
+                // The queue changed in the last moment.
+                guard let index = queue.tracks.firstIndex(where: { $0.id == id }) else { return play() }
+                queue.currentIndex = index
+            }
+            guard let track = queue.currentTrack else { return }
+            showCast(track, at: speaker.castPositionSeconds)
+            writeStateToAppGroupNow()
+            refreshCastQueue()
+        case .finished:
+            guard state.status == .playing || state.status == .buffering else { return }
+            handleTrackFinished()
+        case .failed:
+            guard let track = queue.currentTrack else { return }
+            switch track.uri {
+            case .subsonicID, .dlnaURL, .cloudFile:
+                // It may be that only the phone can reach the server.
+                guard !isCastingViaPhone else { break }
+                playGeneration += 1
+                playTask?.cancel()
+                let seconds = state.positionSeconds
+                playTask = Task { await castCurrentTrack(track: track, startAt: seconds, viaPhone: true) }
+                return
+            case .localFile, .remoteURL, .webRadio, .appleMusicID:
+                break
+            }
+            failPlayback("The speaker couldn't play this song. It may not support this kind of file.")
+        case .playing:
+            guard state.status == .paused || state.status == .buffering else { return }
+            state.status = .playing
+            updateNowPlayingPlaybackRate(1)
+        case .paused:
+            guard state.status == .playing else { return }
+            state.status = .paused
+            updateNowPlayingPlaybackRate(0)
         }
     }
 
@@ -1182,7 +1317,7 @@ final class PlaybackService: ObservableObject {
             return
         }
         if currentPathIsCast {
-            ChromecastService.shared.resume()
+            speaker.resume()
         } else if currentPathIsAppleMusic {
             Task { try? await musicPlayer.play() }
         } else if currentPathIsStream {
@@ -1225,7 +1360,9 @@ final class PlaybackService: ObservableObject {
         if let track = queue.currentTrack {
             statsStore.record(played: track)
         }
-        if sleepTimer == .endOfSong {
+        // The time can also have come while the phone slept and a speaker played on.
+        let isBedtime = if case .at(let date) = sleepTimer { date <= .now } else { sleepTimer == .endOfSong }
+        if isBedtime {
             setSleepTimer(nil)
             stopAtNextSong()
             return
@@ -1324,7 +1461,9 @@ final class PlaybackService: ObservableObject {
         engine.stopPlayers()
         stopStreamPlayer()
         stopMusicPlayer()
-        if currentPathIsCast { ChromecastService.shared.pause() }
+        if currentPathIsCast { speaker.pause() }
+        castPlan = CastPlan()
+        castQueueTask?.cancel()
         stopPositionTimer()
         if queue.nextIndex != nil { queue.moveToNext() }
         guard let track = queue.currentTrack else { return }
@@ -1452,24 +1591,11 @@ final class PlaybackService: ObservableObject {
     private func tickPosition() {
         // Cast: sync position from ChromecastService's polled media status.
         if currentPathIsCast {
-            let pos = ChromecastService.shared.castPositionSeconds
-            let dur = ChromecastService.shared.castDurationSeconds
+            let pos = speaker.castPositionSeconds
+            let dur = speaker.castDurationSeconds
             state.positionSeconds = pos
             if dur > 0 { state.durationSeconds = dur }
             writeStateToAppGroup()
-            // Stall-detect end-of-track (same heuristic used for AVAudioEngine path).
-            if state.status == .playing, dur > 0, pos >= dur - 0.5 {
-                if abs(pos - lastObservedPosition) < 0.01 {
-                    stallTickCount += 1
-                    if stallTickCount >= 4 {
-                        stallTickCount = 0
-                        handleTrackFinished()
-                    }
-                } else {
-                    stallTickCount = 0
-                }
-            }
-            lastObservedPosition = pos
             return
         }
         guard !currentPathIsStream else { return }  // stream uses periodic observer

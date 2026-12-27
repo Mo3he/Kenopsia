@@ -10,7 +10,7 @@ import Foundation
 import Combine
 
 @MainActor
-final class ChromecastService: ObservableObject {
+final class ChromecastService: ObservableObject, CastSpeaker {
     static let shared = ChromecastService()
     @Published private(set) var isCasting: Bool = false
     @Published private(set) var connectedDeviceName: String? = nil
@@ -18,7 +18,13 @@ final class ChromecastService: ObservableObject {
     @Published private(set) var castDurationSeconds: Double = 0
     private init() {}
     static func setup() {}
-    func cast(track: Track, streamURL: URL) {}
+    @Published var castDeviceVolume: Float = 0.5
+    var isCastingPublisher: AnyPublisher<Bool, Never> { $isCasting.eraseToAnyPublisher() }
+    var playingKey: String? { nil }
+    var onEvent: ((CastEvent) -> Void)?
+    func load(_ song: CastSong, startAt seconds: Double) -> Bool { false }
+    func keep(_ count: Int, thenAdd songs: [CastSong]) -> Bool { false }
+    func setVolume(_ volume: Float) {}
     func pause()  {}
     func resume() {}
     func stop()   {}
@@ -30,7 +36,7 @@ actor CastHTTPServer {
     private init() {}
     func start() async {}
     func stop()  async {}
-    func register(fileURL: URL, trackID: UUID, format: AudioFormat) async -> URL? { nil }
+    func register(_ fileURL: URL, name: String, mimeType: String) async -> URL? { nil }
 }
 
 #endif // !canImport(GoogleCast)

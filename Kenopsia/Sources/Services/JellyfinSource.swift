@@ -133,8 +133,12 @@ actor JellyfinSourceAdapter: MusicServerAdapter {
         ])
     }
 
+    func coverURL(id: String) async -> URL? {
+        try? await url("/Items/\(id)/Images/Primary", ["maxWidth": "1200", "quality": "90"])
+    }
+
     func coverArt(id: String) async -> Data? {
-        guard let url = try? await url("/Items/\(id)/Images/Primary", ["maxWidth": "1200", "quality": "90"]),
+        guard let url = await coverURL(id: id),
               let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
               response.mimeType?.hasPrefix("image/") == true else { return nil }

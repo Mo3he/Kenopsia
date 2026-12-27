@@ -193,6 +193,7 @@ final class MissingCoverTests: XCTestCase {
         private(set) var asked: [String] = []
         init(picture: Data) { self.picture = picture }
 
+        func coverURL(id: String) -> URL? { nil }
         func coverArt(id: String) -> Data? { asked.append(id); return picture }
         func fetchTracks() -> [Track] { [] }
         func streamURL(for trackID: String, maxBitrate: Int?) throws -> URL { throw URLError(.unsupportedURL) }

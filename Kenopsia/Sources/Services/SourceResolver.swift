@@ -74,6 +74,30 @@ actor SourceResolver {
         }
     }
 
+    /// Where a Google speaker can get the song: from the music server itself, also when there is
+    /// a copy on the phone, because the phone may be asleep by then. A speaker refuses a
+    /// self-signed certificate, so those songs go through the phone.
+    func castURL(for track: Track) async throws -> URL {
+        if case .subsonicID(_, let trackID) = track.uri, let server = openServer(of: track) {
+            return try await server.streamURL(for: trackID, maxBitrate: nil)
+        }
+        return try await localURL(for: track, original: true)
+    }
+
+    /// The same for its cover, if the server has it.
+    func castCoverURL(for track: Track) async -> URL? {
+        guard let key = track.artworkCacheKey else { return nil }
+        if key.hasPrefix("dlna_art_") { return URL(string: String(key.dropFirst("dlna_art_".count))) }
+        let prefix = "subsonic_\(track.source.rawValue)_"
+        guard key.hasPrefix(prefix), let server = openServer(of: track) else { return nil }
+        return await server.coverURL(id: String(key.dropFirst(prefix.count)))
+    }
+
+    private func openServer(of track: Track) -> (any MusicServerAdapter)? {
+        guard let server = adapters[track.source] as? any MusicServerAdapter, server.session === URLSession.shared else { return nil }
+        return server
+    }
+
     /// The session to download this track with. A server with a self-signed
     /// certificate needs its own session, or every download is refused.
     func downloadSession(for track: Track) -> URLSession {
@@ -211,6 +235,8 @@ protocol MusicServerAdapter: MusicSourceAdapter, ServerLibrary {
     func streamURL(for trackID: String, maxBitrate: Int?) async throws -> URL
     /// The server's own picture for a cover ID, or nil if it has none.
     func coverArt(id: String) async -> Data?
+    /// Where a speaker with a screen can fetch that picture.
+    func coverURL(id: String) async -> URL?
     func timedLyrics(songID: String) async -> [LyricsLine]?
     /// Changes when songs are added or removed. Nil when the server doesn't say, or is busy.
     func revision() async throws -> String?
@@ -281,6 +307,10 @@ actor SubsonicSourceAdapter: MusicServerAdapter {
         guard let url = try? await apiURL("getLyricsBySongId", [URLQueryItem(name: "id", value: songID)]),
               let (data, _) = try? await session.data(from: url) else { return nil }
         return try? JSONDecoder().decode(SubsonicLyrics.self, from: data).timedLines
+    }
+
+    func coverURL(id: String) async -> URL? {
+        try? await apiURL("getCoverArt", [URLQueryItem(name: "id", value: id), URLQueryItem(name: "size", value: "1000")])
     }
 
     /// The server's own picture for a cover ID, or nil if it has none.

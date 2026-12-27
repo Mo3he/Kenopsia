@@ -57,6 +57,19 @@ final class Queue: ObservableObject, Codable {
         return Array(tracks.indices.dropFirst(currentIndex + 1))
     }
 
+    /// The songs that follow if nobody touches anything, with everything that repeats.
+    func tracksAhead(_ limit: Int) -> [Track] {
+        guard let currentTrack else { return [] }
+        if repeatMode == .one { return Array(repeating: currentTrack, count: limit) }
+        var ahead = upcomingIndices
+        if repeatMode == .all {
+            let round = shuffleMode == .on && !shuffledOrder.isEmpty
+                ? shuffledOrder.filter(tracks.indices.contains) : Array(tracks.indices)
+            while ahead.count < limit, !round.isEmpty { ahead += round }
+        }
+        return ahead.prefix(limit).map { tracks[$0] }
+    }
+
     // MARK: - Mutations
     func play(track: Track) {
         if let idx = tracks.firstIndex(of: track) {

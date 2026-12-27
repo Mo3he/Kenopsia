@@ -101,6 +101,12 @@ final class ArtworkCache {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    /// The largest stored picture as a file, for a speaker with a screen to fetch.
+    func file(forKey key: String) -> URL? {
+        let url = diskURL.appendingPathComponent(safeName(key + ArtSize.full.suffix)).appendingPathExtension("jpg")
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
     /// Remove all cached resolutions for a given key.
     func remove(forKey key: String) {
         for size in ArtSize.allCases {
